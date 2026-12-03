@@ -4,6 +4,7 @@ import { InspectionData } from "@/lib/types";
 import { getInspectionStats } from "@/lib/inspection-store";
 import { useInspection } from "@/lib/inspection-context";
 import { getSectionNames } from "@/lib/inspection-data";
+import { getPhotoBytes } from "@/lib/media-store";
 import { Button } from "@/components/ui/button";
 import {
   ArrowLeft,
@@ -18,6 +19,13 @@ interface ReportGeneratorProps {
   data: InspectionData;
   onBack: () => void;
   onNewInspection: () => void;
+}
+
+interface ResolvedPdfPhoto {
+  bytes: Uint8Array | null;
+  format: "JPEG" | "PNG";
+  label: string;
+  sublabel?: string;
 }
 
 const ReportGenerator = ({
@@ -39,7 +47,6 @@ const ReportGenerator = ({
   const drawCheck = (doc: jsPDF, cx: number, cy: number, size: number) => {
     doc.setDrawColor(34, 197, 94);
     doc.setLineWidth(0.6);
-    // polyline: bottom-left → middle-bottom → top-right
     doc.lines(
       [
         [size * 0.35, size * 0.35],
@@ -57,9 +64,7 @@ const ReportGenerator = ({
     doc.setLineWidth(0.5);
     doc.circle(cx, cy, r, "S");
     doc.setFillColor(239, 68, 68);
-    // vertical bar
     doc.rect(cx - 0.4, cy - r * 0.55, 0.8, r * 0.65, "F");
-    // dot
     doc.circle(cx, cy + r * 0.3, 0.5, "F");
   };
 
@@ -132,6 +137,8 @@ const ReportGenerator = ({
       };
 
       const stats = getInspectionStats(data);
+      const isCar = data.vehicleType === "car";
+      const vehicleLabel = isCar ? "CAR" : "MOTORCYCLE";
 
       /* ── HEADER ── */
       doc.setFillColor(18, 18, 20);
@@ -140,15 +147,15 @@ const ReportGenerator = ({
       doc.setFont("helvetica", "bold");
       doc.setFontSize(15);
       doc.setTextColor(255, 255, 255);
-      doc.text("PDI INSPECTION REPORT", margin, 13);
+      doc.text(`${vehicleLabel} PDI INSPECTION REPORT`, margin, 13);
 
       doc.setFont("helvetica", "normal");
       doc.setFontSize(8.5);
       doc.setTextColor(180, 180, 180);
       doc.text(
-        data.bike.brand
-          ? `${data.bike.brand}  ·  ${data.bike.model}`
-          : data.bike.model,
+        data.vehicle.brand
+          ? `${data.vehicle.brand}  ·  ${data.vehicle.model}`
+          : data.vehicle.model,
         margin,
         21,
       );
@@ -167,10 +174,8 @@ const ReportGenerator = ({
       /* ── STAT CARDS (2 × 2) ── */
       const cardW = (contentW - 4) / 2;
       const cardH = 30;
-
       const statusClear = stats.issues === 0;
 
-      // Row 1
       drawStatCard(
         doc,
         margin,
@@ -197,7 +202,6 @@ const ReportGenerator = ({
       );
       y += cardH + 4;
 
-      // Row 2
       drawStatCard(
         doc,
         margin,
@@ -209,7 +213,6 @@ const ReportGenerator = ({
         `of ${stats.totalPhotos} required`,
         [251, 191, 36],
         (d, cx, cy) => {
-          // camera outline
           d.setDrawColor(251, 191, 36);
           d.setLineWidth(0.5);
           d.roundedRect(cx - 3, cy - 2, 6, 4.5, 0.5, 0.5, "S");
@@ -233,42 +236,36 @@ const ReportGenerator = ({
               : ([251, 191, 36] as [number, number, number])),
           );
           d.setLineWidth(0.5);
-          // shield shape approximation
           d.roundedRect(cx - 2.5, cy - 3, 5, 5.5, 0.8, 0.8, "S");
         },
       );
       y += cardH + 8;
 
-      /* ── BIKE DETAILS ── */
+      /* ── VEHICLE DETAILS ── */
       const details: [string, string][] = [
-        ["Brand", data.bike.brand || "—"],
-        ["Model", data.bike.model || "—"],
-        ["VIN", data.bike.vin || "—"],
-        ["Engine No.", data.bike.engineNumber || "—"],
-        ["Odometer", `${data.bike.odometer || "—"} km`],
-        ["Color", data.bike.color || "—"],
-        ["Dealer", data.bike.dealerName || "—"],
+        ["Brand", data.vehicle.brand || "—"],
+        ["Model", data.vehicle.model || "—"],
+        ["VIN", data.vehicle.vin || "—"],
+        ["Engine No.", data.vehicle.engineNumber || "—"],
+        ["Odometer", `${data.vehicle.odometer || "—"} km`],
+        ["Color", data.vehicle.color || "—"],
+        ["Dealer", data.vehicle.dealerName || "—"],
       ];
       const detailH = 13 + details.length * 7.5;
 
       doc.setFillColor(26, 26, 30);
       doc.roundedRect(margin, y, contentW, detailH, 2, 2, "F");
 
-      // gold accent bar
       doc.setFillColor(251, 191, 36);
       doc.rect(margin, y, 2.5, detailH, "F");
 
       doc.setFont("helvetica", "bold");
       doc.setFontSize(8);
       doc.setTextColor(251, 191, 36);
-      doc.text("BIKE DETAILS", margin + 6, y + 9);
+      doc.text(isCar ? "CAR DETAILS" : "BIKE DETAILS", margin + 6, y + 9);
 
       let dy = y + 17;
-      details.forEach(([lbl, val], i) => {
-        if (i % 2 === 0) {
-          doc.setFillColor(32, 32, 36);
-          // doc.rect(margin + 2.5, dy - 5, contentW - 2.5, 7, "F");
-        }
+      details.forEach(([lbl, val]) => {
         doc.setFont("helvetica", "normal");
         doc.setFontSize(8);
         doc.setTextColor(140, 140, 140);
@@ -281,16 +278,15 @@ const ReportGenerator = ({
       y = dy + 10;
 
       /* ── CHECKLIST ── */
-      const sections = getSectionNames();
+      const sections = getSectionNames(data.vehicleType);
 
       for (const section of sections) {
         guard(18);
 
-        /* Section header bar */
         doc.setFillColor(24, 24, 28);
         doc.rect(margin, y - 1, contentW, 10, "F");
 
-        doc.setFillColor(99, 102, 241); // indigo accent
+        doc.setFillColor(99, 102, 241);
         doc.rect(margin, y - 1, 3, 10, "F");
 
         doc.setFont("helvetica", "bold");
@@ -307,7 +303,6 @@ const ReportGenerator = ({
 
           const rowH = 8;
 
-          /* Alternating row tint */
           if (idx % 2 === 0) {
             doc.setFillColor(245, 245, 248);
           } else {
@@ -315,7 +310,6 @@ const ReportGenerator = ({
           }
           doc.rect(margin, y - 1, contentW, rowH, "F");
 
-          /* Status-coloured left stripe */
           const stripeColor: [number, number, number] =
             item.status === "pass"
               ? [34, 197, 94]
@@ -326,7 +320,6 @@ const ReportGenerator = ({
           doc.setFillColor(...stripeColor);
           doc.rect(margin, y - 1, 2, rowH, "F");
 
-          /* Icon */
           const iconCx = margin + 7;
           const iconCy = y + 3;
 
@@ -338,7 +331,6 @@ const ReportGenerator = ({
             drawPending(doc, iconCx, iconCy, 2);
           }
 
-          /* Description */
           doc.setFont("helvetica", "normal");
           doc.setFontSize(7.5);
           doc.setTextColor(40, 40, 40);
@@ -346,7 +338,6 @@ const ReportGenerator = ({
           const lines = doc.splitTextToSize(item.description, maxDescW);
           doc.text(lines[0], margin + 13, y + 4.5);
 
-          /* Status badge */
           const badgeW = 22;
           const badgeH = 5.5;
           const badgeX = pageW - margin - badgeW;
@@ -383,7 +374,6 @@ const ReportGenerator = ({
 
           y += rowH + 1;
 
-          /* Inline comment under issue items */
           if (item.comment) {
             guard(8);
             doc.setFillColor(255, 247, 237);
@@ -407,13 +397,12 @@ const ReportGenerator = ({
       const drawPhotoSection = (
         title: string,
         accentRgb: [number, number, number],
-        photos: { photoUrl: string; label: string; sublabel?: string }[],
+        photos: ResolvedPdfPhoto[],
       ) => {
         if (photos.length === 0) return;
 
         guard(18);
 
-        /* Section header */
         doc.setFillColor(24, 24, 28);
         doc.rect(margin, y - 1, contentW, 10, "F");
         doc.setFillColor(...accentRgb);
@@ -427,7 +416,7 @@ const ReportGenerator = ({
         const cols = 2;
         const gap = 4;
         const imgW = (contentW - gap) / cols;
-        const imgH = imgW * 0.65; // ~approx 3:2 ratio
+        const imgH = imgW * 0.65;
         const captionH = 12;
         const rowH = imgH + captionH + 4;
 
@@ -440,14 +429,12 @@ const ReportGenerator = ({
 
             const x = margin + col * (imgW + gap);
 
-            /* Image */
             try {
-              const fmt = photo.photoUrl.startsWith("data:image/png")
-                ? "PNG"
-                : "JPEG";
-              doc.addImage(photo.photoUrl, fmt, x, y, imgW, imgH);
+              if (!photo.bytes) {
+                throw new Error("Missing image bytes");
+              }
+              doc.addImage(photo.bytes, photo.format, x, y, imgW, imgH);
             } catch {
-              /* draw placeholder if image fails */
               doc.setFillColor(40, 40, 44);
               doc.roundedRect(x, y, imgW, imgH, 1, 1, "F");
               doc.setFont("helvetica", "normal");
@@ -458,14 +445,12 @@ const ReportGenerator = ({
               });
             }
 
-            /* Label */
             doc.setFont("helvetica", "bold");
             doc.setFontSize(7.5);
             doc.setTextColor(40, 40, 40);
             const labelLines = doc.splitTextToSize(photo.label, imgW);
             doc.text(labelLines[0], x, y + imgH + 5);
 
-            /* Sub-label */
             if (photo.sublabel) {
               doc.setFont("helvetica", "italic");
               doc.setFontSize(6.5);
@@ -481,34 +466,44 @@ const ReportGenerator = ({
         y += 5;
       };
 
-      /* ── MANDATORY PHOTOS ── */
-      drawPhotoSection(
-        "MANDATORY PHOTOS",
-        [251, 191, 36],
+      /* ── RESOLVE PHOTOS FROM INDEXEDDB (or post-MVP Cloudflare R2 fallback) ── */
+      const mandatoryPhotoEntries = await Promise.all(
         data.mandatoryPhotos
-          .filter((p) => p.photoUrl)
-          .map((p) => ({
-            photoUrl: p.photoUrl!,
-            label: p.label,
-            sublabel: p.description,
-          })),
+          .filter((p) => p.photoKey !== null)
+          .map(async (p): Promise<ResolvedPdfPhoto> => {
+            const resolved = p.photoKey
+              ? await getPhotoBytes(p.photoKey)
+              : null;
+            return {
+              bytes: resolved?.bytes ?? null,
+              format: resolved?.format ?? "JPEG",
+              label: p.label,
+              sublabel: p.description,
+            };
+          }),
       );
 
-      /* ── ISSUE / ITEM PHOTOS ── */
-      drawPhotoSection(
-        "ISSUE PHOTOS",
-        [239, 68, 68],
+      const issuePhotoEntries = await Promise.all(
         data.checklist
-          .filter((i) => i.photoUrl)
-          .map((i) => ({
-            photoUrl: i.photoUrl!,
-            label: i.description,
-            sublabel: i.comment || undefined,
-          })),
+          .filter((i) => i.photoKey !== null)
+          .map(async (i): Promise<ResolvedPdfPhoto> => {
+            const resolved = i.photoKey
+              ? await getPhotoBytes(i.photoKey)
+              : null;
+            return {
+              bytes: resolved?.bytes ?? null,
+              format: resolved?.format ?? "JPEG",
+              label: i.description,
+              sublabel: i.comment || undefined,
+            };
+          }),
       );
+
+      drawPhotoSection("MANDATORY PHOTOS", [251, 191, 36], mandatoryPhotoEntries);
+      drawPhotoSection("ISSUE PHOTOS", [239, 68, 68], issuePhotoEntries);
 
       /* ── FOOTER (every page) ── */
-      const totalPages = (doc.internal as any).getNumberOfPages();
+      const totalPages = doc.getNumberOfPages();
       for (let p = 1; p <= totalPages; p++) {
         doc.setPage(p);
         doc.setFillColor(18, 18, 20);
@@ -517,7 +512,7 @@ const ReportGenerator = ({
         doc.setFontSize(6.5);
         doc.setTextColor(100, 100, 100);
         doc.text(
-          `Inspectra  •  Inspection ID: ${data.id}  •  VIN: ${data.bike.vin || "—"}`,
+          `Inspectra  •  Inspection ID: ${data.id}  •  VIN: ${data.vehicle.vin || "—"}`,
           margin,
           pageH - 3.5,
         );
@@ -526,7 +521,7 @@ const ReportGenerator = ({
         });
       }
 
-      doc.save(`PDI-Report-${data.bike.vin || "inspection"}.pdf`);
+      doc.save(`PDI-Report-${data.vehicle.vin || "inspection"}.pdf`);
       setGenerated(true);
     } catch (err) {
       console.error(err);
@@ -566,8 +561,8 @@ const ReportGenerator = ({
           </Button>
 
           <Button
-            onClick={() => {
-              saveCurrentReport();
+            onClick={async () => {
+              await saveCurrentReport();
               setSaved(true);
             }}
             disabled={saved}

@@ -19,7 +19,7 @@ const WelcomeScreen = ({
       </h1>
       <p className="text-sm text-muted-foreground text-center mb-10 max-w-xs">
         Complete a professional Pre-Delivery Inspection before accepting your
-        motorcycle.
+        vehicle.
       </p>
 
       <div className="w-full max-w-xs space-y-3">

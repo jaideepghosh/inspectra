@@ -20,10 +20,10 @@ export default defineConfig(({ mode }) => ({
       registerType: "autoUpdate",
       includeAssets: ["favicon.ico", "logo.png", "icons/*.png"],
       manifest: {
-        name: "Inspectra – Motorcycle Pre-Delivery Inspection",
+        name: "Inspectra – Vehicle Pre-Delivery Inspection",
         short_name: "Inspectra",
         description:
-          "Complete a professional Pre-Delivery Inspection for your motorcycle before accepting delivery.",
+          "Complete a professional Pre-Delivery Inspection for your car or motorcycle before accepting delivery.",
         theme_color: "#e8b130",
         background_color: "#111317",
         display: "standalone",
