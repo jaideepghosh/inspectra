@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { useInspection } from "@/lib/inspection-context";
 import WelcomeScreen from "@/components/WelcomeScreen";
 import BrandModelSelector from "@/components/BrandModelSelector";
@@ -28,12 +29,44 @@ const Index = () => {
     uploadPhoto,
     removePhoto,
     completePhotos,
+    savedReports,
+    openSavedReport,
+    closeSavedReport,
+    viewingReport,
+    removeReport,
   } = useInspection();
+  const [viewingStep, setViewingStep] = useState<5 | 6>(5);
+
+  useEffect(() => {
+    if (viewingReport) setViewingStep(5);
+  }, [viewingReport]);
 
   if (!isReady) {
     return (
       <div className="min-h-screen flex items-center justify-center">
         <div className="w-8 h-8 border-2 border-primary border-t-transparent rounded-full animate-spin" />
+      </div>
+    );
+  }
+
+  if (viewingReport) {
+    return (
+      <div className="max-w-lg mx-auto">
+        {viewingStep === 5 ? (
+          <InspectionSummary
+            data={viewingReport.inspection}
+            onGenerateReport={() => setViewingStep(6)}
+            onBack={closeSavedReport}
+          />
+        ) : (
+          <ReportGenerator
+            data={viewingReport.inspection}
+            isSaved
+            onBack={() => setViewingStep(5)}
+            onBackToHome={closeSavedReport}
+            onNewInspection={closeSavedReport}
+          />
+        )}
       </div>
     );
   }
@@ -45,6 +78,9 @@ const Index = () => {
           onStart={() => void handleNewInspection()}
           onResume={() => void handleResume()}
           hasExisting={hasExisting}
+          savedReports={savedReports}
+          onOpenReport={openSavedReport}
+          onDeleteReport={(reportId) => void removeReport(reportId)}
         />
       </div>
     );

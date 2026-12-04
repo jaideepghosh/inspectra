@@ -19,6 +19,8 @@ interface ReportGeneratorProps {
   data: InspectionData;
   onBack: () => void;
   onNewInspection: () => void;
+  isSaved?: boolean;
+  onBackToHome?: () => void;
 }
 
 interface ResolvedPdfPhoto {
@@ -32,6 +34,8 @@ const ReportGenerator = ({
   data,
   onBack,
   onNewInspection,
+  isSaved = false,
+  onBackToHome,
 }: ReportGeneratorProps) => {
   const [generating, setGenerating] = useState(false);
   const [generated, setGenerated] = useState(false);
@@ -560,31 +564,45 @@ const ReportGenerator = ({
             Download Again
           </Button>
 
-          <Button
-            onClick={async () => {
-              await saveCurrentReport();
-              setSaved(true);
-            }}
-            disabled={saved}
-            variant="outline"
-          >
-            {saved ? (
-              <>
-                <CheckCircle2 className="w-4 h-4 mr-2" />
-                Saved
-              </>
-            ) : (
-              <>
-                <Save className="w-4 h-4 mr-2" />
-                Save to Device
-              </>
-            )}
-          </Button>
+          {isSaved ? (
+            <Button disabled variant="outline">
+              <CheckCircle2 className="w-4 h-4 mr-2" /> Saved
+            </Button>
+          ) : (
+            <Button
+              onClick={async () => {
+                await saveCurrentReport();
+                setSaved(true);
+              }}
+              disabled={saved}
+              variant="outline"
+            >
+              {saved ? (
+                <>
+                  <CheckCircle2 className="w-4 h-4 mr-2" />
+                  Saved
+                </>
+              ) : (
+                <>
+                  <Save className="w-4 h-4 mr-2" />
+                  Save to Device
+                </>
+              )}
+            </Button>
+          )}
 
-          <Button onClick={onNewInspection} variant="outline">
-            <RotateCcw className="w-4 h-4 mr-2" />
-            New Inspection
-          </Button>
+          {isSaved && onBackToHome && (
+            <Button onClick={onBackToHome} variant="outline">
+              Back to Home
+            </Button>
+          )}
+
+          {!isSaved && (
+            <Button onClick={onNewInspection} variant="outline">
+              <RotateCcw className="w-4 h-4 mr-2" />
+              New Inspection
+            </Button>
+          )}
         </div>
       )}
     </div>

@@ -33,7 +33,19 @@ import {
   saveReport,
   loadSavedReports,
   deleteSavedReport,
+  stampInspection,
+  mergeRemoteInspectionState,
+  replaceSavedReportsCache,
 } from "./inspection-store";
+import {
+  deleteActiveInspectionRemote,
+  deleteSavedReportRemote,
+  flushPendingDataSync,
+  pullRemoteState,
+  syncActiveInspectionToRemote,
+  syncSavedReportToRemote,
+  syncVehicleDefaultsToRemote,
+} from "./data-sync";
 import {
   buildPhotoKey,
   deletePhoto,
@@ -85,6 +97,10 @@ interface InspectionContextValue {
   savedReports: SavedReport[];
   saveCurrentReport: () => Promise<SavedReport | null>;
   removeReport: (reportId: string) => Promise<void>;
+  viewingReport: SavedReport | null;
+  openSavedReport: (report: SavedReport) => void;
+  closeSavedReport: () => void;
+  refreshFromRemote: () => Promise<void>;
 }
 
 // ─────────────────────────────────────────────
@@ -98,6 +114,7 @@ export function InspectionProvider({ children }: { children: ReactNode }) {
   const [step, setStep] = useState(0);
   const [hasExisting, setHasExisting] = useState(false);
   const [savedReports, setSavedReports] = useState<SavedReport[]>([]);
+  const [viewingReport, setViewingReport] = useState<SavedReport | null>(null);
   const [vehicleDefaults, setVehicleDefaults] = useState<
     Record<VehicleType, VehicleDetails | null>
   >({
@@ -106,12 +123,26 @@ export function InspectionProvider({ children }: { children: ReactNode }) {
   });
 
   const dataRef = useRef<InspectionData | null>(null);
+  const inspectionSyncTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const commitInspection = useCallback((next: InspectionData) => {
-    dataRef.current = next;
-    setData(next);
-    void saveInspection(next);
+  const scheduleInspectionSync = useCallback((inspection: InspectionData) => {
+    if (inspectionSyncTimer.current) clearTimeout(inspectionSyncTimer.current);
+    inspectionSyncTimer.current = setTimeout(() => {
+      void syncActiveInspectionToRemote(inspection);
+    }, 800);
   }, []);
+
+  const commitInspection = useCallback(
+    (next: InspectionData) => {
+      const stamped = stampInspection(next);
+      dataRef.current = stamped;
+      setData(stamped);
+      void saveInspection(stamped);
+      scheduleInspectionSync(stamped);
+      return stamped;
+    },
+    [scheduleInspectionSync],
+  );
 
   // Bootstrap from IndexedDB
   useEffect(() => {
@@ -134,13 +165,59 @@ export function InspectionProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
+  const refreshFromRemote = useCallback(async () => {
+    await flushPendingDataSync();
+    const remote = await pullRemoteState();
+    if (!remote) return;
+
+    const mergedInspection = await mergeRemoteInspectionState(
+      remote.activeInspection,
+    );
+    await replaceSavedReportsCache(remote.reports);
+    const localDefaults = {
+      motorcycle: await loadVehicleDetails("motorcycle"),
+      car: await loadVehicleDetails("car"),
+    };
+    const mergedDefaults = {
+      motorcycle: remote.vehicleDefaults.motorcycle ?? localDefaults.motorcycle,
+      car: remote.vehicleDefaults.car ?? localDefaults.car,
+    };
+    await Promise.all(
+      (Object.values(mergedDefaults) as Array<VehicleDetails | null>)
+        .filter((vehicle): vehicle is VehicleDetails => Boolean(vehicle))
+        .map(saveVehicleDetails),
+    );
+
+    dataRef.current = mergedInspection;
+    setData(mergedInspection);
+    setHasExisting(Boolean(mergedInspection));
+    setSavedReports(await loadSavedReports());
+    setVehicleDefaults(mergedDefaults);
+  }, []);
+
+  useEffect(() => {
+    const onRemoteReady = () => void refreshFromRemote();
+    const onOnline = () => void refreshFromRemote();
+    window.addEventListener("inspectra:auth-ready", onRemoteReady);
+    window.addEventListener("online", onOnline);
+    return () => {
+      window.removeEventListener("inspectra:auth-ready", onRemoteReady);
+      window.removeEventListener("online", onOnline);
+    };
+  }, [refreshFromRemote]);
+
+  useEffect(() => {
+    if (isReady) void refreshFromRemote();
+  }, [isReady, refreshFromRemote]);
+
   // ── Navigation ──────────────────────────────
   const goTo = useCallback(
     (s: number) => {
       setStep(s);
       const current = dataRef.current;
       if (current) {
-        commitInspection({ ...current, currentStep: s });
+        const next = commitInspection({ ...current, currentStep: s });
+        void syncActiveInspectionToRemote(next).then(() => flushPendingDataSync());
       }
       window.scrollTo(0, 0);
     },
@@ -150,11 +227,13 @@ export function InspectionProvider({ children }: { children: ReactNode }) {
   // ── Lifecycle ───────────────────────────────
   const handleNewInspection = useCallback(async () => {
     await clearInspection();
+    await deleteActiveInspectionRemote();
     const fresh = await createNewInspection("motorcycle");
     dataRef.current = fresh;
     setData(fresh);
     setHasExisting(true);
     setStep(1);
+    await syncActiveInspectionToRemote(fresh);
     window.scrollTo(0, 0);
   }, []);
 
@@ -169,10 +248,12 @@ export function InspectionProvider({ children }: { children: ReactNode }) {
 
   const handleFullReset = useCallback(async () => {
     await clearInspection();
+    await deleteActiveInspectionRemote();
     dataRef.current = null;
     setData(null);
     setStep(0);
     setHasExisting(false);
+    await flushPendingDataSync();
   }, []);
 
   // ── Mutations ───────────────────────────────
@@ -220,8 +301,10 @@ export function InspectionProvider({ children }: { children: ReactNode }) {
       }
 
       void saveVehicleDetails(next.vehicle);
+      void syncVehicleDefaultsToRemote(next.vehicle);
       setVehicleDefaults((prev) => ({ ...prev, [vehicleType]: next.vehicle }));
-      commitInspection({ ...next, currentStep: 2 });
+      const committed = commitInspection({ ...next, currentStep: 2 });
+      void syncActiveInspectionToRemote(committed).then(() => flushPendingDataSync());
       setStep(2);
       window.scrollTo(0, 0);
     },
@@ -231,6 +314,7 @@ export function InspectionProvider({ children }: { children: ReactNode }) {
   const updateVehicleDraft = useCallback(
     (vehicle: VehicleDetails) => {
       void saveVehicleDetails(vehicle);
+      void syncVehicleDefaultsToRemote(vehicle);
       setVehicleDefaults((prev) => ({
         ...prev,
         [vehicle.vehicleType]: vehicle,
@@ -246,16 +330,18 @@ export function InspectionProvider({ children }: { children: ReactNode }) {
   const submitVehicleDetails = useCallback(
     (vehicle: VehicleDetails) => {
       void saveVehicleDetails(vehicle);
+      void syncVehicleDefaultsToRemote(vehicle);
       setVehicleDefaults((prev) => ({
         ...prev,
         [vehicle.vehicleType]: vehicle,
       }));
       const current = dataRef.current;
       if (current) {
-        commitInspection({
+        const committed = commitInspection({
           ...applyVehicleDetails(current, vehicle),
           currentStep: 3,
         });
+        void syncActiveInspectionToRemote(committed).then(() => flushPendingDataSync());
       }
       setStep(3);
       window.scrollTo(0, 0);
@@ -317,7 +403,8 @@ export function InspectionProvider({ children }: { children: ReactNode }) {
   const completeChecklist = useCallback(() => {
     const current = dataRef.current;
     if (current) {
-      commitInspection({ ...current, currentStep: 4 });
+      const committed = commitInspection({ ...current, currentStep: 4 });
+      void syncActiveInspectionToRemote(committed).then(() => flushPendingDataSync());
     }
     setStep(4);
     window.scrollTo(0, 0);
@@ -352,11 +439,12 @@ export function InspectionProvider({ children }: { children: ReactNode }) {
   const completePhotos = useCallback(() => {
     const current = dataRef.current;
     if (current) {
-      commitInspection({
+      const committed = commitInspection({
         ...current,
         completedAt: new Date().toISOString(),
         currentStep: 5,
       });
+      void syncActiveInspectionToRemote(committed).then(() => flushPendingDataSync());
     }
     setStep(5);
     window.scrollTo(0, 0);
@@ -368,12 +456,24 @@ export function InspectionProvider({ children }: { children: ReactNode }) {
     if (!current) return null;
     const report = await saveReport(current);
     setSavedReports(await loadSavedReports());
+    await syncSavedReportToRemote(report);
+    await flushPendingDataSync();
     return report;
   }, []);
 
   const removeReport = useCallback(async (reportId: string) => {
     await deleteSavedReport(reportId);
     setSavedReports(await loadSavedReports());
+    await deleteSavedReportRemote(reportId);
+    await flushPendingDataSync();
+  }, []);
+
+  const openSavedReport = useCallback((report: SavedReport) => {
+    setViewingReport(report);
+  }, []);
+
+  const closeSavedReport = useCallback(() => {
+    setViewingReport(null);
   }, []);
 
   return (
@@ -402,6 +502,10 @@ export function InspectionProvider({ children }: { children: ReactNode }) {
         savedReports,
         saveCurrentReport,
         removeReport,
+        viewingReport,
+        openSavedReport,
+        closeSavedReport,
+        refreshFromRemote,
       }}
     >
       {children}

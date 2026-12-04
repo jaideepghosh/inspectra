@@ -43,9 +43,11 @@ const App = () => {
     });
 
     void flushPendingPhotoSync();
+    window.dispatchEvent(new Event("inspectra:auth-ready"));
 
     const handleOnline = () => {
       void flushPendingPhotoSync();
+      window.dispatchEvent(new Event("inspectra:auth-ready"));
     };
     window.addEventListener("online", handleOnline);
     return () => {
