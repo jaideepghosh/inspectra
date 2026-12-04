@@ -70,6 +70,7 @@ export async function createNewInspection(
     completedAt: null,
     currentStep: 0,
     currentSection: 0,
+    updatedAt: new Date().toISOString(),
   };
   await saveInspection(data);
   return data;
@@ -77,6 +78,10 @@ export async function createNewInspection(
 
 export async function saveInspection(data: InspectionData): Promise<void> {
   await idbPut("kv", data, CURRENT_INSPECTION_KEY);
+}
+
+export function stampInspection(data: InspectionData): InspectionData {
+  return { ...data, updatedAt: new Date().toISOString() };
 }
 
 export async function loadInspection(): Promise<InspectionData | null> {
@@ -143,6 +148,49 @@ export function getInspectionStats(data: InspectionData) {
 export async function loadSavedReports(): Promise<SavedReport[]> {
   const reports = await idbGetAll<SavedReport>("savedReports");
   return reports.sort((a, b) => b.savedAt.localeCompare(a.savedAt));
+}
+
+export async function replaceSavedReportsCache(
+  reports: SavedReport[],
+): Promise<void> {
+  const existing = await idbGetAll<SavedReport>("savedReports");
+  const pendingUpserts =
+    (await idbGet<Record<string, SavedReport>>("kv", "pending-report-upserts")) ?? {};
+  const pendingDeletes =
+    (await idbGet<string[]>("kv", "pending-report-deletes")) ?? [];
+  const merged = new Map(reports.map((report) => [report.id, report]));
+  for (const local of existing) {
+    const remote = merged.get(local.id);
+    // Keep a locally newer report while an offline upsert is still retrying.
+    if (
+      !pendingDeletes.includes(local.id) &&
+      (local.savedAt > (remote?.savedAt ?? "") || pendingUpserts[local.id])
+    ) {
+      merged.set(local.id, local);
+    }
+  }
+  for (const report of existing) {
+    await idbDelete("savedReports", report.id);
+  }
+  for (const report of merged.values()) {
+    await idbPut("savedReports", report);
+  }
+}
+
+export async function mergeRemoteInspectionState(
+  remote: InspectionData | null,
+): Promise<InspectionData | null> {
+  const local = await loadInspection();
+  if (!remote) return local;
+  if (
+    local?.updatedAt &&
+    remote.updatedAt &&
+    local.updatedAt > remote.updatedAt
+  ) {
+    return local;
+  }
+  await saveInspection(remote);
+  return remote;
 }
 
 export async function saveReport(

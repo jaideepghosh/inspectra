@@ -47,6 +47,8 @@ export interface InspectionData {
   completedAt: string | null;
   currentStep: number; // 0=welcome, 1=brand/model, 2=vehicle details, 3=checklist, 4=photos, 5=summary, 6=report
   currentSection: number;
+  /** Last local/remote mutation time used for deterministic conflict resolution. */
+  updatedAt?: string;
 }
 
 export interface SavedReport {

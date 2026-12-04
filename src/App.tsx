@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Route, Routes } from "react-router-dom";
 import { Toaster as Sonner } from "@/components/ui/sonner";
@@ -20,6 +20,7 @@ const App = () => {
   const {
     isAuthenticated,
     isLoading,
+    error,
     loginWithRedirect,
     logout,
     getIdTokenClaims,
@@ -27,6 +28,17 @@ const App = () => {
   } = useAuth0();
   usePWAUpdate();
   useNetworkStatus();
+  const [authTimedOut, setAuthTimedOut] = useState(false);
+
+  useEffect(() => {
+    if (!isLoading) {
+      setAuthTimedOut(false);
+      return;
+    }
+
+    const timeout = window.setTimeout(() => setAuthTimedOut(true), 15000);
+    return () => window.clearTimeout(timeout);
+  }, [isLoading]);
 
   useEffect(() => {
     if (!isAuthenticated) {
@@ -43,15 +55,44 @@ const App = () => {
     });
 
     void flushPendingPhotoSync();
+    window.dispatchEvent(new Event("inspectra:auth-ready"));
 
     const handleOnline = () => {
       void flushPendingPhotoSync();
+      window.dispatchEvent(new Event("inspectra:auth-ready"));
     };
     window.addEventListener("online", handleOnline);
     return () => {
       window.removeEventListener("online", handleOnline);
     };
   }, [isAuthenticated, getAccessTokenSilently, getIdTokenClaims]);
+
+  if (error || authTimedOut) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center px-6 text-center">
+        <h1 className="text-xl font-display font-bold text-foreground mb-3">
+          Unable to initialize authentication
+        </h1>
+        <p className="max-w-md text-sm text-muted-foreground mb-2">
+          Check that Auth0 allows this local URL as a callback URL and web
+          origin, then reload the page.
+        </p>
+        {error && (
+          <p className="max-w-md text-xs text-destructive mb-5">
+            {error.message}
+          </p>
+        )}
+        {!error && authTimedOut && (
+          <p className="max-w-md text-xs text-muted-foreground mb-5">
+            Auth0 did not respond within 15 seconds.
+          </p>
+        )}
+        <Button variant="outline" onClick={() => window.location.reload()}>
+          Reload
+        </Button>
+      </div>
+    );
+  }
 
   if (isLoading) {
     return (
