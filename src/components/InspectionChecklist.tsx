@@ -13,6 +13,7 @@ import {
   Camera,
   MessageSquare,
   X,
+  Undo2,
 } from "lucide-react";
 
 interface ItemPhotoThumbnailProps {
@@ -102,8 +103,10 @@ const InspectionChecklist = ({
     }
   };
 
-  const handleStatus = (itemId: string, status: ItemStatus) => {
-    onUpdateItem(itemId, { status });
+  const handleStatus = (itemId: string, status: ItemStatus, currentStatus: ItemStatus) => {
+    onUpdateItem(itemId, {
+      status: currentStatus === status ? "pending" : status,
+    });
   };
 
   return (
@@ -176,24 +179,40 @@ const InspectionChecklist = ({
 
             <div className="flex items-center gap-2">
               <button
-                onClick={() => handleStatus(item.id, "pass")}
+                onClick={() => handleStatus(item.id, "pass", item.status)}
+                aria-label={item.status === "pass" ? "Undo Pass" : "Mark Pass"}
+                aria-pressed={item.status === "pass"}
+                title={item.status === "pass" ? "Undo Pass" : "Mark Pass"}
                 className={`flex items-center gap-1.5 px-3 py-2 rounded-md text-xs font-medium transition-colors ${
                   item.status === "pass"
                     ? "bg-success text-success-foreground"
                     : "bg-secondary text-secondary-foreground hover:bg-success/20"
                 }`}
               >
-                <Check className="w-3.5 h-3.5" /> Pass
+                {item.status === "pass" ? (
+                  <Undo2 className="w-3.5 h-3.5" />
+                ) : (
+                  <Check className="w-3.5 h-3.5" />
+                )}
+                {item.status === "pass" ? "Undo Pass" : "Pass"}
               </button>
               <button
-                onClick={() => handleStatus(item.id, "issue")}
+                onClick={() => handleStatus(item.id, "issue", item.status)}
+                aria-label={item.status === "issue" ? "Undo Issue" : "Mark Issue"}
+                aria-pressed={item.status === "issue"}
+                title={item.status === "issue" ? "Undo Issue" : "Mark Issue"}
                 className={`flex items-center gap-1.5 px-3 py-2 rounded-md text-xs font-medium transition-colors ${
                   item.status === "issue"
                     ? "bg-destructive text-destructive-foreground"
                     : "bg-secondary text-secondary-foreground hover:bg-destructive/20"
                 }`}
               >
-                <AlertTriangle className="w-3.5 h-3.5" /> Issue
+                {item.status === "issue" ? (
+                  <Undo2 className="w-3.5 h-3.5" />
+                ) : (
+                  <AlertTriangle className="w-3.5 h-3.5" />
+                )}
+                {item.status === "issue" ? "Undo Issue" : "Issue"}
               </button>
               <button
                 onClick={() =>
