@@ -5,7 +5,7 @@
   
 </div>
 
-Buyer-focused motorcycle **Pre-Delivery Inspection (PDI)** tool that guides users through a structured inspection, captures photo evidence, and generates a professional PDF report.
+Buyer-focused car and motorcycle **Pre-Delivery Inspection (PDI)** tool that guides users through a structured inspection, captures photo evidence, and generates a professional PDF report.
 
 Inspectra is designed as an **enterprise-grade open source application** with secure authentication powered by **Auth0**, making it suitable for dealerships, inspection agencies, marketplaces, and individual buyers who want reliable inspection documentation.
 
@@ -53,6 +53,125 @@ Automatically generate a **downloadable PDF report** containing inspection resul
 - **Export & Share:** Download, save, or share inspection reports for documentation or dispute resolution.
 - **Secure Authentication:** Enterprise-ready authentication and access control using **Auth0**.
 - **Privacy-Conscious:** Local-first handling of sensitive data with optional cloud sync in configured deployments.
+
+# Architecture
+
+Inspectra uses an offline-first architecture:
+
+- **IndexedDB** stores the active inspection, saved reports, vehicle defaults, and local photo blobs.
+- **Supabase Postgres** stores authenticated inspection drafts, saved reports, and per-vehicle-type defaults.
+- **Tigris** stores inspection photos. Photos are uploaded through authenticated Vercel presigned URL endpoints.
+- **Auth0** authenticates users. Database records are isolated by the verified Auth0 `sub` claim.
+- **Vercel Serverless Functions** expose the authenticated persistence APIs under `/api/*`.
+
+Local IndexedDB writes happen immediately. Database and photo mutations are queued when offline and flushed automatically after authentication or network recovery.
+
+# Development Setup
+
+## Requirements
+
+- Node.js 18 or later
+- An Auth0 application
+- A Supabase Postgres database
+- A Tigris bucket and credentials
+- Vercel CLI for testing the serverless API routes locally
+
+Install dependencies:
+
+```bash
+npm install
+```
+
+## Environment Variables
+
+Create `.env.local` in the project root. Use your own values and never commit this file:
+
+```env
+VITE_AUTH0_DOMAIN=your-tenant.us.auth0.com
+VITE_AUTH0_CLIENT_ID=your-auth0-client-id
+VITE_AUTH0_AUDIENCE=your-api-audience
+
+AUTH0_DOMAIN=your-tenant.us.auth0.com
+AUTH0_CLIENT_ID=your-auth0-client-id
+AUTH0_AUDIENCE=your-api-audience
+
+TIGRIS_STORAGE_ACCESS_KEY_ID=your-tigris-access-key
+TIGRIS_STORAGE_SECRET_ACCESS_KEY=your-tigris-secret-key
+TIGRIS_STORAGE_ENDPOINT=https://t3.storage.dev
+TIGRIS_BUCKET_NAME=your-tigris-bucket
+
+DATABASE_CONNECTION_STRING=your-supabase-postgres-connection-string
+```
+
+The server also accepts `POSTGRES_URL` or `SUPABASE_DB_URL` as fallbacks for the database connection string. Use a Supabase session or transaction pooler connection string where appropriate. URL-encode special characters in database credentials.
+
+## Database Initialization
+
+Run the migration in the Supabase SQL Editor:
+
+```text
+supabase/migrations/001_initial_schema.sql
+```
+
+The API also runs an idempotent schema check on serverless cold starts, so the tables can be initialized automatically when the database user has permission to create them.
+
+# Running Locally
+
+`npm run dev` starts the Vite frontend only. To test the frontend together with `/api/*` serverless routes, use Vercel's local runtime:
+
+```bash
+npx vercel dev
+```
+
+If the Vercel CLI is not installed:
+
+```bash
+npm install -g vercel
+vercel dev
+```
+
+Open the local URL shown by Vercel, usually `http://localhost:3000`. Add that URL to Auth0's Allowed Callback URLs, Allowed Logout URLs, and Allowed Web Origins.
+
+The following files are deployed as API routes automatically by Vercel:
+
+```text
+api/inspections/index.ts  -> /api/inspections
+api/reports/index.ts      -> /api/reports
+api/photos/index.ts       -> /api/photos
+api/photos/presign.ts     -> /api/photos/presign
+```
+
+The SPA rewrite intentionally excludes `/api/*`, so API requests are not redirected to `index.html`.
+
+# Testing the Sync Flow
+
+1. Sign in with Auth0.
+2. Start a car or motorcycle inspection.
+3. Edit vehicle details, checklist items, and photos.
+4. Confirm the app remains usable after setting the browser network profile to Offline.
+5. Restore the network and verify queued changes are flushed.
+6. Complete the inspection and save the generated report.
+7. Open the `SAVED REPORTS` section and view, regenerate, or delete the report.
+8. Sign in with the same account in another browser and verify the active inspection, defaults, and saved reports are available there.
+
+An authenticated API request can be checked with:
+
+```bash
+curl -i http://localhost:3000/api/inspections \
+  -H "Authorization: Bearer <auth0-token>"
+```
+
+Requests without a valid Auth0 bearer token return `401`.
+
+# Verification Commands
+
+```bash
+npx tsc --noEmit
+npx tsc -p tsconfig.api.json --noEmit
+npm test -- --run
+npm run build
+npm run lint
+```
 
 # Ideal Use Cases
 
