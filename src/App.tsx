@@ -13,6 +13,7 @@ import NotFound from "./pages/NotFound.tsx";
 import { Button } from "./components/ui/button.tsx";
 import { usePWAUpdate } from "@/hooks/usePWAUpdate";
 import { useNetworkStatus } from "@/hooks/useNetworkStatus";
+import { Analytics } from "@vercel/analytics/react"
 
 const queryClient = new QueryClient();
 
@@ -111,6 +112,7 @@ const App = () => {
       <TooltipProvider>
         <Toaster />
         <Sonner />
+        <Analytics />
         {isAuthenticated ? (
           <>
             <header className="flex justify-end p-4 fixed w-full pointer-events-none">
