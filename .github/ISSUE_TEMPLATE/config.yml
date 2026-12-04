@@ -1,0 +1,10 @@
+blank_issues_enabled: false
+
+contact_links:
+  - name: 📖 Documentation
+    url: https://github.com/jaideepghosh/inspectra#readme
+    about: Read the project documentation before opening an issue.
+
+  - name: 🔐 Security Vulnerability
+    url: https://github.com/jaideepghosh/inspectra/security
+    about: Report security vulnerabilities privately instead of creating a public issue.

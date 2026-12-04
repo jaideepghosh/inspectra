@@ -1,0 +1,129 @@
+name: "🐛 Report a Bug"
+description: "Report something that isn't working as expected."
+title: "[Bug]: "
+labels: ["bug", "triage"]
+
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for helping improve Inspectra!
+        Please provide as much information as possible.
+
+  - type: checkboxes
+    id: existing-issues
+    attributes:
+      label: Existing Issues
+      options:
+        - label: I have searched existing issues and found no duplicate.
+          required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected Area
+      description: Which part of Inspectra is affected?
+      options:
+        - Authentication
+        - Vehicle Information
+        - Inspection Checklist
+        - Photo Capture
+        - Photo Upload
+        - Offline Storage
+        - Synchronization
+        - Collaborative Inspections
+        - PDF Reports
+        - Saved Reports
+        - User Interface
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: Bug Description
+      description: Describe the issue you encountered.
+      placeholder: What happened?
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to Reproduce
+      description: Provide clear steps to reproduce the issue.
+      placeholder: |
+        1. Open Inspectra.
+        2. Navigate to...
+        3. Perform...
+        4. Observe the issue.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected Behavior
+      description: What did you expect to happen?
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual Behavior
+      description: What happened instead?
+    validations:
+      required: true
+
+  - type: dropdown
+    id: frequency
+    attributes:
+      label: How Often Does This Happen?
+      options:
+        - Always
+        - Sometimes
+        - Once
+        - Unable to reproduce consistently
+    validations:
+      required: true
+
+  - type: dropdown
+    id: environment
+    attributes:
+      label: Environment
+      options:
+        - Production
+        - Local Development
+        - Preview Deployment
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and Version
+      placeholder: "e.g. Chrome 143, Firefox 145, Safari 26"
+
+  - type: input
+    id: device
+    attributes:
+      label: Device and Operating System
+      placeholder: "e.g. iPhone 17 / iOS, Windows 11 / Desktop"
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Screenshots, Logs or Additional Information
+      description: |
+        Attach screenshots or relevant error messages.
+        Do not include passwords, access tokens, or secrets.
+
+  - type: checkboxes
+    id: contribution
+    attributes:
+      label: Contribution
+      options:
+        - label: I would be willing to submit a pull request to fix this issue.
