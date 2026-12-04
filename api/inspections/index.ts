@@ -45,6 +45,15 @@ function sendError(res: VercelResponse, error: unknown): void {
     return;
   }
   console.error(error);
+  const isLocalDevelopment =
+    process.env.NODE_ENV !== "production" || process.env.VERCEL_ENV === "development";
+  if (isLocalDevelopment && error instanceof Error) {
+    res.status(500).json({
+      error: "Unexpected server error.",
+      detail: error.message,
+    });
+    return;
+  }
   res.status(500).json({ error: "Unexpected server error." });
 }
 

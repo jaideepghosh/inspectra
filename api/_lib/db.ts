@@ -25,18 +25,28 @@ export function getDb(): Pool {
   if (pool) return pool;
 
   const connectionString = getConnectionString();
-  let hostname = "";
+  let parsed: URL;
   try {
-    hostname = new URL(connectionString).hostname;
+    parsed = new URL(connectionString);
   } catch {
     throw new DatabaseConfigError("Database connection string is invalid.");
+  }
+
+  if (
+    !["postgres:", "postgresql:"].includes(parsed.protocol) ||
+    !parsed.hostname ||
+    !parsed.username
+  ) {
+    throw new DatabaseConfigError(
+      "Database connection string must be a valid PostgreSQL URI with a username. URL-encode special characters in the password.",
+    );
   }
 
   pool = new Pool({
     connectionString,
     max: 3,
     ssl:
-      hostname === "localhost" || hostname === "127.0.0.1"
+      parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1"
         ? false
         : { rejectUnauthorized: false },
   });

@@ -103,7 +103,16 @@ TIGRIS_BUCKET_NAME=your-tigris-bucket
 DATABASE_CONNECTION_STRING=your-supabase-postgres-connection-string
 ```
 
-The server also accepts `POSTGRES_URL` or `SUPABASE_DB_URL` as fallbacks for the database connection string. Use a Supabase session or transaction pooler connection string where appropriate. URL-encode special characters in database credentials.
+The `VITE_AUTH0_*` variables are exposed to the browser build. The separate `AUTH0_*` variables are required by the Vercel serverless handlers under `/api/*`; keep both sets configured with the same Auth0 values. Vercel Dev may not pass `VITE_*` variables from the Vite process into the API runtime automatically.
+
+When using `vercel dev`, make sure these variables are enabled for Vercel's **Development** environment, not only Preview or Production. If the project is already linked, refresh the local Vercel environment after changing dashboard variables:
+
+```bash
+npx vercel pull --environment=development
+npx vercel dev
+```
+
+The server also accepts `POSTGRES_URL` or `SUPABASE_DB_URL` as fallbacks for the database connection string. For local development and Vercel serverless functions, prefer the IPv4 Supabase shared pooler URI from the Supabase Connect dialog: session mode uses port `5432`, while transaction mode uses port `6543`. The direct `db.*.supabase.co:5432` URI may resolve to IPv6 and fail on IPv4-only networks. Copy the URI from Supabase when possible; otherwise URL-encode special characters in database credentials (`?`, `&`, `@`, `#`, `/`, `%`, and similar characters) before placing it in the URI.
 
 ## Database Initialization
 
@@ -132,6 +141,14 @@ vercel dev
 
 Open the local URL shown by Vercel, usually `http://localhost:3000`. Add that URL to Auth0's Allowed Callback URLs, Allowed Logout URLs, and Allowed Web Origins.
 
+For the default Vercel dev port, the Auth0 application should include:
+
+```text
+http://localhost:3000
+```
+
+If testing from another device, add the corresponding network origin as well, for example `http://192.168.1.6:3000`.
+
 The following files are deployed as API routes automatically by Vercel:
 
 ```text
@@ -141,7 +158,7 @@ api/photos/index.ts       -> /api/photos
 api/photos/presign.ts     -> /api/photos/presign
 ```
 
-The SPA rewrite intentionally excludes `/api/*`, so API requests are not redirected to `index.html`.
+The SPA rewrite only applies to navigation paths. It excludes `/api/*`, Vite development paths such as `/@vite/*` and `/src/*`, dependency paths, and requests containing file extensions, so API requests, HMR assets, source modules, and public files are not redirected to `index.html`.
 
 # Testing the Sync Flow
 
@@ -162,6 +179,12 @@ curl -i http://localhost:3000/api/inspections \
 ```
 
 Requests without a valid Auth0 bearer token return `401`.
+
+# Troubleshooting Local Authentication
+
+If the browser shows an authentication spinner for more than 15 seconds, the app now displays an initialization error. Check the browser's network panel for requests to your Auth0 domain and verify that the exact local origin is configured in Auth0.
+
+The PWA manifest is generated for production builds by the Vite PWA plugin. It is not requested explicitly during local development, so a missing local `manifest.webmanifest` does not block application startup.
 
 # Verification Commands
 
