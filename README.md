@@ -160,6 +160,31 @@ api/photos/presign.ts     -> /api/photos/presign
 
 The SPA rewrite only applies to navigation paths. It excludes `/api/*`, Vite development paths such as `/@vite/*` and `/src/*`, dependency paths, and requests containing file extensions, so API requests, HMR assets, source modules, and public files are not redirected to `index.html`.
 
+## Tigris CORS
+
+Photos are uploaded from the browser to Tigris using presigned URLs. Configure CORS on the Tigris bucket for every frontend origin that will upload or download photos. For local testing, include the exact origin used by the browser, such as `http://localhost:3000` and, when testing from another device, `http://192.168.1.6:3000`.
+
+The bucket must allow `PUT` and `GET` requests, and should allow the `Content-Type` request header. A practical configuration is:
+
+```json
+{
+  "CORSRules": [
+    {
+      "AllowedOrigins": [
+        "http://localhost:3000",
+        "http://192.168.1.6:3000",
+        "https://your-production-domain.example"
+      ],
+      "AllowedHeaders": ["*"],
+      "AllowedMethods": ["PUT", "GET", "DELETE"],
+      "MaxAgeSeconds": 3000
+    }
+  ]
+}
+```
+
+Configure this from the Tigris Dashboard or with the S3-compatible `PutBucketCors` operation. [Tigris CORS documentation](https://www.tigrisdata.com/docs/buckets/cors/)
+
 # Testing the Sync Flow
 
 1. Sign in with Auth0.
