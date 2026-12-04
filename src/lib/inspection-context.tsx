@@ -4,62 +4,87 @@ import {
   useState,
   useEffect,
   useCallback,
+  useRef,
   ReactNode,
 } from "react";
 import {
   InspectionData,
-  BikeDetails,
+  VehicleDetails,
+  VehicleType,
   ChecklistItem,
   SavedReport,
 } from "./types";
 import {
+  getDefaultChecklist,
+  getDefaultMandatoryPhotos,
+} from "./inspection-data";
+import {
+  createEmptyVehicleDetails,
   createNewInspection,
   loadInspection,
-  loadBikeDetails,
+  loadVehicleDetails,
+  saveVehicleDetails,
   saveInspection,
   clearInspection,
-  updateBikeDetails as storUpdateBikeDetails,
-  updateChecklistItem as storeUpdateChecklistItem,
-  updateMandatoryPhoto as storeUpdateMandatoryPhoto,
+  applyVehicleDetails,
+  applyChecklistItemUpdate,
+  applyMandatoryPhotoUpdate,
+  collectPhotoKeys,
   saveReport,
   loadSavedReports,
   deleteSavedReport,
 } from "./inspection-store";
+import {
+  buildPhotoKey,
+  deletePhoto,
+  deleteUnreferencedInspectionPhotos,
+  savePhotoFile,
+} from "./media-store";
 
 // ─────────────────────────────────────────────
 // Shape
 // ─────────────────────────────────────────────
 interface InspectionContextValue {
+  isReady: boolean;
+
   // Current live inspection
   data: InspectionData | null;
   step: number;
   hasExisting: boolean;
+  vehicleDefaults: Record<VehicleType, VehicleDetails | null>;
 
   // Navigation
   goTo: (step: number) => void;
 
   // Inspection lifecycle
-  handleNewInspection: () => void;
-  handleResume: () => void;
-  handleFullReset: () => void;
+  handleNewInspection: () => Promise<void>;
+  handleResume: () => Promise<void>;
+  handleFullReset: () => Promise<void>;
 
   // Data mutations
-  submitBrandModel: (brand: string, model: string) => void;
-  submitBikeDetails: (bike: BikeDetails) => void;
+  submitBrandModel: (
+    vehicleType: VehicleType,
+    brand: string,
+    model: string,
+  ) => Promise<void>;
+  submitVehicleDetails: (vehicle: VehicleDetails) => void;
+  updateVehicleDraft: (vehicle: VehicleDetails) => void;
   updateChecklistItem: (
     itemId: string,
-    updates: Partial<Pick<ChecklistItem, "status" | "comment" | "photoUrl">>,
+    updates: Partial<Pick<ChecklistItem, "status" | "comment" | "photoKey">>,
   ) => void;
+  uploadItemPhoto: (itemId: string, file: File) => Promise<void>;
+  removeItemPhoto: (itemId: string) => Promise<void>;
   updateSectionIndex: (idx: number) => void;
   completeChecklist: () => void;
-  updatePhoto: (photoId: string, photoUrl: string) => void;
-  removePhoto: (photoId: string) => void;
+  uploadPhoto: (photoId: string, file: File) => Promise<void>;
+  removePhoto: (photoId: string) => Promise<void>;
   completePhotos: () => void;
 
   // Saved reports
   savedReports: SavedReport[];
-  saveCurrentReport: () => SavedReport | null;
-  removeReport: (reportId: string) => void;
+  saveCurrentReport: () => Promise<SavedReport | null>;
+  removeReport: (reportId: string) => Promise<void>;
 }
 
 // ─────────────────────────────────────────────
@@ -68,49 +93,83 @@ interface InspectionContextValue {
 const InspectionContext = createContext<InspectionContextValue | null>(null);
 
 export function InspectionProvider({ children }: { children: ReactNode }) {
+  const [isReady, setIsReady] = useState(false);
   const [data, setData] = useState<InspectionData | null>(null);
   const [step, setStep] = useState(0);
   const [hasExisting, setHasExisting] = useState(false);
   const [savedReports, setSavedReports] = useState<SavedReport[]>([]);
+  const [vehicleDefaults, setVehicleDefaults] = useState<
+    Record<VehicleType, VehicleDetails | null>
+  >({
+    motorcycle: null,
+    car: null,
+  });
 
-  // Bootstrap
+  const dataRef = useRef<InspectionData | null>(null);
+
+  const commitInspection = useCallback((next: InspectionData) => {
+    dataRef.current = next;
+    setData(next);
+    void saveInspection(next);
+  }, []);
+
+  // Bootstrap from IndexedDB
   useEffect(() => {
-    const existing = loadInspection();
-    if (existing) setHasExisting(true);
-    setSavedReports(loadSavedReports());
+    let cancelled = false;
+    (async () => {
+      const [existing, reports, motoDefaults, carDefaults] = await Promise.all([
+        loadInspection(),
+        loadSavedReports(),
+        loadVehicleDetails("motorcycle"),
+        loadVehicleDetails("car"),
+      ]);
+      if (cancelled) return;
+      if (existing) setHasExisting(true);
+      setSavedReports(reports);
+      setVehicleDefaults({ motorcycle: motoDefaults, car: carDefaults });
+      setIsReady(true);
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // ── Navigation ──────────────────────────────
-  const goTo = useCallback((s: number) => {
-    setStep(s);
-    setData((prev) => {
-      if (!prev) return prev;
-      const updated = { ...prev, currentStep: s };
-      saveInspection(updated);
-      return updated;
-    });
-    window.scrollTo(0, 0);
-  }, []);
+  const goTo = useCallback(
+    (s: number) => {
+      setStep(s);
+      const current = dataRef.current;
+      if (current) {
+        commitInspection({ ...current, currentStep: s });
+      }
+      window.scrollTo(0, 0);
+    },
+    [commitInspection],
+  );
 
   // ── Lifecycle ───────────────────────────────
-  const handleNewInspection = useCallback(() => {
-    clearInspection();
-    const fresh = createNewInspection();
+  const handleNewInspection = useCallback(async () => {
+    await clearInspection();
+    const fresh = await createNewInspection("motorcycle");
+    dataRef.current = fresh;
     setData(fresh);
+    setHasExisting(true);
     setStep(1);
     window.scrollTo(0, 0);
   }, []);
 
-  const handleResume = useCallback(() => {
-    const existing = loadInspection();
+  const handleResume = useCallback(async () => {
+    const existing = await loadInspection();
     if (existing) {
+      dataRef.current = existing;
       setData(existing);
       setStep(existing.currentStep || 1);
     }
   }, []);
 
-  const handleFullReset = useCallback(() => {
-    clearInspection();
+  const handleFullReset = useCallback(async () => {
+    await clearInspection();
+    dataRef.current = null;
     setData(null);
     setStep(0);
     setHasExisting(false);
@@ -118,126 +177,226 @@ export function InspectionProvider({ children }: { children: ReactNode }) {
 
   // ── Mutations ───────────────────────────────
   const submitBrandModel = useCallback(
-    (brand: string, model: string) => {
-      setData((prev) => {
-        if (!prev) return prev;
-        const updatedBike = { ...prev.bike, brand, model };
-        return storUpdateBikeDetails(prev, updatedBike);
-      });
-      goTo(2);
+    async (vehicleType: VehicleType, brand: string, model: string) => {
+      const current = dataRef.current;
+      if (!current) return;
+
+      let next: InspectionData;
+      if (vehicleType !== current.vehicleType) {
+        const defaults =
+          vehicleDefaults[vehicleType] ??
+          (await loadVehicleDetails(vehicleType)) ??
+          createEmptyVehicleDetails(vehicleType);
+        const updatedVehicle: VehicleDetails = {
+          ...defaults,
+          vehicleType,
+          brand,
+          model,
+        };
+        next = {
+          ...current,
+          vehicleType,
+          vehicle: updatedVehicle,
+          checklist: getDefaultChecklist(vehicleType),
+          mandatoryPhotos: getDefaultMandatoryPhotos(vehicleType),
+          currentSection: 0,
+        };
+
+        // Clean up any orphaned photos from the previous vehicle type
+        const reports = await loadSavedReports();
+        const retained = new Set<string>();
+        reports.forEach((r) =>
+          collectPhotoKeys(r.inspection).forEach((k) => retained.add(k)),
+        );
+        await deleteUnreferencedInspectionPhotos(current.id, retained);
+      } else {
+        const updatedVehicle: VehicleDetails = {
+          ...current.vehicle,
+          vehicleType,
+          brand,
+          model,
+        };
+        next = applyVehicleDetails(current, updatedVehicle);
+      }
+
+      void saveVehicleDetails(next.vehicle);
+      setVehicleDefaults((prev) => ({ ...prev, [vehicleType]: next.vehicle }));
+      commitInspection({ ...next, currentStep: 2 });
+      setStep(2);
+      window.scrollTo(0, 0);
     },
-    [goTo],
+    [commitInspection, vehicleDefaults],
   );
 
-  const submitBikeDetails = useCallback(
-    (bike: BikeDetails) => {
-      setData((prev) => {
-        if (!prev) return prev;
-        return storUpdateBikeDetails(prev, bike);
-      });
-      goTo(3);
+  const updateVehicleDraft = useCallback(
+    (vehicle: VehicleDetails) => {
+      void saveVehicleDetails(vehicle);
+      setVehicleDefaults((prev) => ({
+        ...prev,
+        [vehicle.vehicleType]: vehicle,
+      }));
+      const current = dataRef.current;
+      if (current) {
+        commitInspection(applyVehicleDetails(current, vehicle));
+      }
     },
-    [goTo],
+    [commitInspection],
+  );
+
+  const submitVehicleDetails = useCallback(
+    (vehicle: VehicleDetails) => {
+      void saveVehicleDetails(vehicle);
+      setVehicleDefaults((prev) => ({
+        ...prev,
+        [vehicle.vehicleType]: vehicle,
+      }));
+      const current = dataRef.current;
+      if (current) {
+        commitInspection({
+          ...applyVehicleDetails(current, vehicle),
+          currentStep: 3,
+        });
+      }
+      setStep(3);
+      window.scrollTo(0, 0);
+    },
+    [commitInspection],
   );
 
   const updateChecklistItem = useCallback(
     (
       itemId: string,
-      updates: Partial<Pick<ChecklistItem, "status" | "comment" | "photoUrl">>,
+      updates: Partial<Pick<ChecklistItem, "status" | "comment" | "photoKey">>,
     ) => {
-      setData((prev) => {
-        if (!prev) return prev;
-        return storeUpdateChecklistItem(prev, itemId, updates);
-      });
+      const current = dataRef.current;
+      if (!current) return;
+      commitInspection(applyChecklistItemUpdate(current, itemId, updates));
     },
-    [],
+    [commitInspection],
   );
 
-  const updateSectionIndex = useCallback((idx: number) => {
-    setData((prev) => {
-      if (!prev) return prev;
-      const updated = { ...prev, currentSection: idx };
-      saveInspection(updated);
-      return updated;
-    });
-  }, []);
+  const uploadItemPhoto = useCallback(
+    async (itemId: string, file: File) => {
+      const current = dataRef.current;
+      if (!current) return;
+      const photoKey = buildPhotoKey(current.id, itemId);
+      await savePhotoFile(photoKey, file);
+      const latest = dataRef.current ?? current;
+      commitInspection(
+        applyChecklistItemUpdate(latest, itemId, { photoKey }),
+      );
+    },
+    [commitInspection],
+  );
+
+  const removeItemPhoto = useCallback(
+    async (itemId: string) => {
+      const current = dataRef.current;
+      if (!current) return;
+      const item = current.checklist.find((i) => i.id === itemId);
+      const keyToDelete = item?.photoKey ?? null;
+      commitInspection(
+        applyChecklistItemUpdate(current, itemId, { photoKey: null }),
+      );
+      if (keyToDelete) {
+        await deletePhoto(keyToDelete);
+      }
+    },
+    [commitInspection],
+  );
+
+  const updateSectionIndex = useCallback(
+    (idx: number) => {
+      const current = dataRef.current;
+      if (!current) return;
+      commitInspection({ ...current, currentSection: idx });
+    },
+    [commitInspection],
+  );
 
   const completeChecklist = useCallback(() => {
-    setData((prev) => {
-      if (!prev) return prev;
-      const savedBike = loadBikeDetails();
-      const synced = savedBike ? { ...prev, bike: savedBike } : prev;
-      saveInspection(synced);
-      return synced;
-    });
-    goTo(4);
-  }, [goTo]);
+    const current = dataRef.current;
+    if (current) {
+      commitInspection({ ...current, currentStep: 4 });
+    }
+    setStep(4);
+    window.scrollTo(0, 0);
+  }, [commitInspection]);
 
-  const updatePhoto = useCallback((photoId: string, photoUrl: string) => {
-    setData((prev) => {
-      if (!prev) return prev;
-      return storeUpdateMandatoryPhoto(prev, photoId, photoUrl);
-    });
-  }, []);
+  const uploadPhoto = useCallback(
+    async (photoId: string, file: File) => {
+      const current = dataRef.current;
+      if (!current) return;
+      const photoKey = buildPhotoKey(current.id, photoId);
+      await savePhotoFile(photoKey, file);
+      const latest = dataRef.current ?? current;
+      commitInspection(applyMandatoryPhotoUpdate(latest, photoId, photoKey));
+    },
+    [commitInspection],
+  );
 
-  const removePhoto = useCallback((photoId: string) => {
-    setData((prev) => {
-      if (!prev) return prev;
-      const updated = {
-        ...prev,
-        mandatoryPhotos: prev.mandatoryPhotos.map((p) =>
-          p.id === photoId ? { ...p, photoUrl: null } : p,
-        ),
-      };
-      saveInspection(updated);
-      return updated;
-    });
-  }, []);
+  const removePhoto = useCallback(
+    async (photoId: string) => {
+      const current = dataRef.current;
+      if (!current) return;
+      const photo = current.mandatoryPhotos.find((p) => p.id === photoId);
+      const keyToDelete = photo?.photoKey ?? null;
+      commitInspection(applyMandatoryPhotoUpdate(current, photoId, null));
+      if (keyToDelete) {
+        await deletePhoto(keyToDelete);
+      }
+    },
+    [commitInspection],
+  );
 
   const completePhotos = useCallback(() => {
-    setData((prev) => {
-      if (!prev) return prev;
-      const savedBike = loadBikeDetails();
-      const completed = {
-        ...prev,
-        bike: savedBike ?? prev.bike,
+    const current = dataRef.current;
+    if (current) {
+      commitInspection({
+        ...current,
         completedAt: new Date().toISOString(),
-      };
-      saveInspection(completed);
-      return completed;
-    });
-    goTo(5);
-  }, [goTo]);
+        currentStep: 5,
+      });
+    }
+    setStep(5);
+    window.scrollTo(0, 0);
+  }, [commitInspection]);
 
   // ── Saved reports ───────────────────────────
-  const saveCurrentReport = useCallback((): SavedReport | null => {
-    if (!data) return null;
-    const report = saveReport(data);
-    setSavedReports(loadSavedReports());
+  const saveCurrentReport = useCallback(async (): Promise<SavedReport | null> => {
+    const current = dataRef.current;
+    if (!current) return null;
+    const report = await saveReport(current);
+    setSavedReports(await loadSavedReports());
     return report;
-  }, [data]);
+  }, []);
 
-  const removeReport = useCallback((reportId: string) => {
-    deleteSavedReport(reportId);
-    setSavedReports(loadSavedReports());
+  const removeReport = useCallback(async (reportId: string) => {
+    await deleteSavedReport(reportId);
+    setSavedReports(await loadSavedReports());
   }, []);
 
   return (
     <InspectionContext.Provider
       value={{
+        isReady,
         data,
         step,
         hasExisting,
+        vehicleDefaults,
         goTo,
         handleNewInspection,
         handleResume,
         handleFullReset,
         submitBrandModel,
-        submitBikeDetails,
+        submitVehicleDetails,
+        updateVehicleDraft,
         updateChecklistItem,
+        uploadItemPhoto,
+        removeItemPhoto,
         updateSectionIndex,
         completeChecklist,
-        updatePhoto,
+        uploadPhoto,
         removePhoto,
         completePhotos,
         savedReports,

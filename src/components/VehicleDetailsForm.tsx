@@ -1,41 +1,29 @@
 import { useState } from "react";
-import { BikeDetails } from "@/lib/types";
-import { saveBikeDetails } from "@/lib/inspection-store";
+import { VehicleDetails, VehicleType } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ChevronRight, ArrowLeft } from "lucide-react";
 
-interface BikeDetailsFormProps {
-  initial: BikeDetails;
-  onSubmit: (details: BikeDetails) => void;
+interface VehicleDetailsFormProps {
+  vehicleType: VehicleType;
+  initial: VehicleDetails;
+  onDraftChange?: (details: VehicleDetails) => void;
+  onSubmit: (details: VehicleDetails) => void;
   onBack: () => void;
 }
 
-const BikeDetailsForm = ({
-  initial,
-  onSubmit,
-  onBack,
-}: BikeDetailsFormProps) => {
-  const [form, setForm] = useState<BikeDetails>(initial);
+type EditableFieldKey = Exclude<keyof VehicleDetails, "vehicleType" | "brand" | "model">;
 
-  const update = (key: keyof BikeDetails, value: string) => {
-    setForm((prev) => {
-      const next = { ...prev, [key]: value };
-      saveBikeDetails(next);
-      return next;
-    });
-  };
+interface FieldConfig {
+  key: EditableFieldKey;
+  label: string;
+  placeholder: string;
+  required?: boolean;
+}
 
-  const canSubmit =
-    form.vin.trim() && form.engineNumber.trim() && form.dealerName.trim();
-
-  const fields: {
-    key: keyof BikeDetails;
-    label: string;
-    placeholder: string;
-    required?: boolean;
-  }[] = [
+const FIELDS_BY_TYPE: Record<VehicleType, FieldConfig[]> = {
+  motorcycle: [
     {
       key: "vin",
       label: "VIN / Chassis Number",
@@ -56,7 +44,58 @@ const BikeDetailsForm = ({
       placeholder: "e.g. Triumph Mumbai",
       required: true,
     },
-  ];
+  ],
+  car: [
+    {
+      key: "vin",
+      label: "VIN / Chassis Number",
+      placeholder: "e.g. MEXA26CW9RT000123",
+      required: true,
+    },
+    {
+      key: "engineNumber",
+      label: "Engine Number",
+      placeholder: "e.g. DADA-123456",
+      required: true,
+    },
+    { key: "odometer", label: "Odometer Reading (km)", placeholder: "e.g. 18" },
+    { key: "color", label: "Color", placeholder: "e.g. Carbon Steel Grey" },
+    {
+      key: "dealerName",
+      label: "Dealer Name",
+      placeholder: "e.g. Volkswagen Downtown",
+      required: true,
+    },
+  ],
+};
+
+const VehicleDetailsForm = ({
+  vehicleType,
+  initial,
+  onDraftChange,
+  onSubmit,
+  onBack,
+}: VehicleDetailsFormProps) => {
+  const [form, setForm] = useState<VehicleDetails>({
+    ...initial,
+    vehicleType,
+  });
+
+  const update = (key: EditableFieldKey, value: string) => {
+    setForm((prev) => {
+      const next = { ...prev, vehicleType, [key]: value };
+      onDraftChange?.(next);
+      return next;
+    });
+  };
+
+  const canSubmit =
+    form.vin.trim() !== "" &&
+    form.engineNumber.trim() !== "" &&
+    form.dealerName.trim() !== "";
+
+  const isCar = vehicleType === "car";
+  const fields = FIELDS_BY_TYPE[vehicleType];
 
   return (
     <div className="min-h-screen px-4 py-6 animate-slide-up">
@@ -68,10 +107,10 @@ const BikeDetailsForm = ({
       </button>
 
       <h2 className="text-xl font-display font-bold text-foreground mb-1">
-        BIKE DETAILS
+        {isCar ? "CAR DETAILS" : "BIKE DETAILS"}
       </h2>
       <p className="text-sm text-muted-foreground mb-6">
-        Enter the motorcycle information from documents.
+        Enter the {isCar ? "car" : "motorcycle"} information from documents.
       </p>
 
       <div className="bg-card rounded-lg border border-border p-4 mb-4">
@@ -85,10 +124,14 @@ const BikeDetailsForm = ({
       <div className="space-y-4">
         {fields.map(({ key, label, placeholder, required }) => (
           <div key={key}>
-            <Label className="text-xs text-muted-foreground mb-1.5 block">
+            <Label
+              htmlFor={`vehicle-field-${key}`}
+              className="text-xs text-muted-foreground mb-1.5 block"
+            >
               {label} {required && <span className="text-primary">*</span>}
             </Label>
             <Input
+              id={`vehicle-field-${key}`}
               value={form[key]}
               onChange={(e) => update(key, e.target.value)}
               placeholder={placeholder}
@@ -111,4 +154,4 @@ const BikeDetailsForm = ({
   );
 };
 
-export default BikeDetailsForm;
+export default VehicleDetailsForm;

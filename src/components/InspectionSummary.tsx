@@ -22,6 +22,7 @@ const InspectionSummary = ({
 }: InspectionSummaryProps) => {
   const stats = getInspectionStats(data);
   const issues = data.checklist.filter((i) => i.status === "issue");
+  const isCar = data.vehicleType === "car";
 
   return (
     <div className="min-h-screen px-4 py-6 animate-slide-up">
@@ -32,12 +33,19 @@ const InspectionSummary = ({
         <ArrowLeft className="w-4 h-4 mr-1" /> Back
       </button>
 
-      <h2 className="text-xl font-display font-bold text-foreground mb-1">
-        INSPECTION SUMMARY
-      </h2>
-      <p className="text-sm text-muted-foreground mb-1">{data.bike.model}</p>
-      {data.bike.brand && (
-        <p className="text-xs text-muted-foreground mb-6">{data.bike.brand}</p>
+      <div className="flex items-center gap-2 mb-1">
+        <h2 className="text-xl font-display font-bold text-foreground">
+          INSPECTION SUMMARY
+        </h2>
+        <span className="text-[10px] font-display px-2 py-0.5 rounded bg-primary/15 text-primary border border-primary/30 uppercase">
+          {isCar ? "Car PDI" : "Motorcycle PDI"}
+        </span>
+      </div>
+      <p className="text-sm text-muted-foreground mb-1">{data.vehicle.model}</p>
+      {data.vehicle.brand && (
+        <p className="text-xs text-muted-foreground mb-6">
+          {data.vehicle.brand}
+        </p>
       )}
 
       {/* Stats cards */}
@@ -100,43 +108,45 @@ const InspectionSummary = ({
         </div>
       </div>
 
-      {/* Bike details */}
+      {/* Vehicle details */}
       <div className="bg-card rounded-lg border border-border p-4 mb-6">
-        <h3 className="text-xs font-display text-primary mb-3">BIKE DETAILS</h3>
+        <h3 className="text-xs font-display text-primary mb-3">
+          {isCar ? "CAR DETAILS" : "BIKE DETAILS"}
+        </h3>
         <div className="space-y-2 text-sm">
           <div className="flex justify-between">
             <span className="text-muted-foreground">Brand</span>
-            <span className="text-foreground">{data.bike.brand || "—"}</span>
+            <span className="text-foreground">{data.vehicle.brand || "—"}</span>
           </div>
           <div className="flex justify-between">
             <span className="text-muted-foreground">Model</span>
-            <span className="text-foreground">{data.bike.model || "—"}</span>
+            <span className="text-foreground">{data.vehicle.model || "—"}</span>
           </div>
           <div className="flex justify-between">
             <span className="text-muted-foreground">VIN</span>
             <span className="text-foreground font-mono text-xs">
-              {data.bike.vin}
+              {data.vehicle.vin}
             </span>
           </div>
           <div className="flex justify-between">
             <span className="text-muted-foreground">Engine No.</span>
             <span className="text-foreground font-mono text-xs">
-              {data.bike.engineNumber}
+              {data.vehicle.engineNumber}
             </span>
           </div>
           <div className="flex justify-between">
             <span className="text-muted-foreground">Odometer</span>
             <span className="text-foreground">
-              {data.bike.odometer || "—"} km
+              {data.vehicle.odometer || "—"} km
             </span>
           </div>
           <div className="flex justify-between">
             <span className="text-muted-foreground">Color</span>
-            <span className="text-foreground">{data.bike.color || "—"}</span>
+            <span className="text-foreground">{data.vehicle.color || "—"}</span>
           </div>
           <div className="flex justify-between">
             <span className="text-muted-foreground">Dealer</span>
-            <span className="text-foreground">{data.bike.dealerName}</span>
+            <span className="text-foreground">{data.vehicle.dealerName}</span>
           </div>
         </div>
       </div>

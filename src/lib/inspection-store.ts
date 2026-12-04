@@ -1,112 +1,133 @@
 import {
-  InspectionData,
-  BikeDetails,
   ChecklistItem,
+  InspectionData,
   SavedReport,
+  VehicleDetails,
+  VehicleType,
 } from "./types";
 import {
   getDefaultChecklist,
   getDefaultMandatoryPhotos,
 } from "./inspection-data";
+import { idbDelete, idbGet, idbGetAll, idbPut } from "./idb";
+import { deleteUnreferencedInspectionPhotos } from "./media-store";
 
-const STORAGE_KEY = "pdi-inspection";
-const BIKE_STORAGE_KEY = "pdi-bike-details";
-const SAVED_REPORTS_KEY = "pdi-saved-reports";
+const CURRENT_INSPECTION_KEY = "current-inspection";
 
-export function saveBikeDetails(bike: BikeDetails): void {
-  localStorage.setItem(BIKE_STORAGE_KEY, JSON.stringify(bike));
+function vehicleDefaultsKey(vehicleType: VehicleType): string {
+  return `vehicle-defaults-${vehicleType}`;
 }
 
-export function loadBikeDetails(): BikeDetails | null {
-  const raw = localStorage.getItem(BIKE_STORAGE_KEY);
-  if (!raw) return null;
-  try {
-    return JSON.parse(raw) as BikeDetails;
-  } catch {
-    return null;
+export function createEmptyVehicleDetails(
+  vehicleType: VehicleType = "motorcycle",
+): VehicleDetails {
+  return {
+    vehicleType,
+    brand: "",
+    vin: "",
+    engineNumber: "",
+    model: "",
+    color: "",
+    dealerName: "",
+    odometer: "",
+  };
+}
+
+export function collectPhotoKeys(inspection: InspectionData): Set<string> {
+  const keys = new Set<string>();
+  for (const item of inspection.checklist) {
+    if (item.photoKey) keys.add(item.photoKey);
   }
+  for (const photo of inspection.mandatoryPhotos) {
+    if (photo.photoKey) keys.add(photo.photoKey);
+  }
+  return keys;
 }
 
-export function createNewInspection(): InspectionData {
-  const savedBike = loadBikeDetails();
+export async function saveVehicleDetails(
+  vehicle: VehicleDetails,
+): Promise<void> {
+  await idbPut("kv", vehicle, vehicleDefaultsKey(vehicle.vehicleType));
+}
+
+export async function loadVehicleDetails(
+  vehicleType: VehicleType,
+): Promise<VehicleDetails | null> {
+  return idbGet<VehicleDetails>("kv", vehicleDefaultsKey(vehicleType));
+}
+
+export async function createNewInspection(
+  vehicleType: VehicleType = "motorcycle",
+): Promise<InspectionData> {
+  const savedVehicle = await loadVehicleDetails(vehicleType);
   const data: InspectionData = {
     id: `insp-${Date.now()}`,
-    bike: savedBike ?? {
-      brand: "",
-      vin: "",
-      engineNumber: "",
-      model: "",
-      color: "",
-      dealerName: "",
-      odometer: "",
-    },
-    checklist: getDefaultChecklist(),
-    mandatoryPhotos: getDefaultMandatoryPhotos(),
+    vehicleType,
+    vehicle: savedVehicle ?? createEmptyVehicleDetails(vehicleType),
+    checklist: getDefaultChecklist(vehicleType),
+    mandatoryPhotos: getDefaultMandatoryPhotos(vehicleType),
     startedAt: new Date().toISOString(),
     completedAt: null,
     currentStep: 0,
     currentSection: 0,
   };
-  saveInspection(data);
+  await saveInspection(data);
   return data;
 }
 
-export function saveInspection(data: InspectionData): void {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+export async function saveInspection(data: InspectionData): Promise<void> {
+  await idbPut("kv", data, CURRENT_INSPECTION_KEY);
 }
 
-export function loadInspection(): InspectionData | null {
-  const raw = localStorage.getItem(STORAGE_KEY);
-  if (!raw) return null;
-  try {
-    return JSON.parse(raw) as InspectionData;
-  } catch {
-    return null;
+export async function loadInspection(): Promise<InspectionData | null> {
+  return idbGet<InspectionData>("kv", CURRENT_INSPECTION_KEY);
+}
+
+export async function clearInspection(): Promise<void> {
+  const current = await loadInspection();
+  await idbDelete("kv", CURRENT_INSPECTION_KEY);
+
+  if (current) {
+    const reports = await loadSavedReports();
+    const retained = new Set<string>();
+    for (const report of reports) {
+      collectPhotoKeys(report.inspection).forEach((k) => retained.add(k));
+    }
+    await deleteUnreferencedInspectionPhotos(current.id, retained);
   }
 }
 
-export function clearInspection(): void {
-  localStorage.removeItem(STORAGE_KEY);
-}
-
-export function updateBikeDetails(
+export function applyVehicleDetails(
   data: InspectionData,
-  bike: BikeDetails,
+  vehicle: VehicleDetails,
 ): InspectionData {
-  saveBikeDetails(bike);
-  const updated = { ...data, bike };
-  saveInspection(updated);
-  return updated;
+  return { ...data, vehicleType: vehicle.vehicleType, vehicle };
 }
 
-export function updateChecklistItem(
+export function applyChecklistItemUpdate(
   data: InspectionData,
   itemId: string,
-  updates: Partial<Pick<ChecklistItem, "status" | "comment" | "photoUrl">>,
+  updates: Partial<Pick<ChecklistItem, "status" | "comment" | "photoKey">>,
 ): InspectionData {
-  const updated = {
+  return {
     ...data,
     checklist: data.checklist.map((item) =>
       item.id === itemId ? { ...item, ...updates } : item,
     ),
   };
-  saveInspection(updated);
-  return updated;
 }
 
-export function updateMandatoryPhoto(
+export function applyMandatoryPhotoUpdate(
   data: InspectionData,
   photoId: string,
-  photoUrl: string,
+  photoKey: string | null,
 ): InspectionData {
-  const updated = {
+  return {
     ...data,
     mandatoryPhotos: data.mandatoryPhotos.map((p) =>
-      p.id === photoId ? { ...p, photoUrl } : p,
+      p.id === photoId ? { ...p, photoKey } : p,
     ),
   };
-  saveInspection(updated);
-  return updated;
 }
 
 export function getInspectionStats(data: InspectionData) {
@@ -114,38 +135,46 @@ export function getInspectionStats(data: InspectionData) {
   const passed = data.checklist.filter((i) => i.status === "pass").length;
   const issues = data.checklist.filter((i) => i.status === "issue").length;
   const pending = data.checklist.filter((i) => i.status === "pending").length;
-  const photosUploaded = data.mandatoryPhotos.filter((p) => p.photoUrl).length;
+  const photosUploaded = data.mandatoryPhotos.filter((p) => p.photoKey).length;
   const totalPhotos = data.mandatoryPhotos.length;
   return { total, passed, issues, pending, photosUploaded, totalPhotos };
 }
 
-export function loadSavedReports(): SavedReport[] {
-  const raw = localStorage.getItem(SAVED_REPORTS_KEY);
-  if (!raw) return [];
-  try {
-    return JSON.parse(raw) as SavedReport[];
-  } catch {
-    return [];
-  }
+export async function loadSavedReports(): Promise<SavedReport[]> {
+  const reports = await idbGetAll<SavedReport>("savedReports");
+  return reports.sort((a, b) => b.savedAt.localeCompare(a.savedAt));
 }
 
-export function saveReport(inspection: InspectionData): SavedReport {
+export async function saveReport(
+  inspection: InspectionData,
+): Promise<SavedReport> {
+  const existing = await loadSavedReports();
+  const duplicate = existing.find((r) => r.inspection.id === inspection.id);
   const report: SavedReport = {
-    id: `report-${Date.now()}`,
+    id: duplicate?.id ?? `report-${Date.now()}`,
     savedAt: new Date().toISOString(),
     inspection,
   };
-  const existing = loadSavedReports();
-  // Replace if same inspection id already saved, otherwise prepend
-  const updated = [
-    report,
-    ...existing.filter((r) => r.inspection.id !== inspection.id),
-  ];
-  localStorage.setItem(SAVED_REPORTS_KEY, JSON.stringify(updated));
+  await idbPut("savedReports", report);
   return report;
 }
 
-export function deleteSavedReport(reportId: string): void {
-  const updated = loadSavedReports().filter((r) => r.id !== reportId);
-  localStorage.setItem(SAVED_REPORTS_KEY, JSON.stringify(updated));
+export async function deleteSavedReport(reportId: string): Promise<void> {
+  const reports = await loadSavedReports();
+  const target = reports.find((r) => r.id === reportId);
+  await idbDelete("savedReports", reportId);
+
+  if (target) {
+    const active = await loadInspection();
+    const retained = new Set<string>();
+    if (active) {
+      collectPhotoKeys(active).forEach((k) => retained.add(k));
+    }
+    for (const report of reports) {
+      if (report.id !== reportId) {
+        collectPhotoKeys(report.inspection).forEach((k) => retained.add(k));
+      }
+    }
+    await deleteUnreferencedInspectionPhotos(target.inspection.id, retained);
+  }
 }

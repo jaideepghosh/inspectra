@@ -1,8 +1,7 @@
 import { useInspection } from "@/lib/inspection-context";
-import { loadBikeDetails } from "@/lib/inspection-store";
 import WelcomeScreen from "@/components/WelcomeScreen";
 import BrandModelSelector from "@/components/BrandModelSelector";
-import BikeDetailsForm from "@/components/BikeDetailsForm";
+import VehicleDetailsForm from "@/components/VehicleDetailsForm";
 import InspectionChecklist from "@/components/InspectionChecklist";
 import PhotoCapture from "@/components/PhotoCapture";
 import InspectionSummary from "@/components/InspectionSummary";
@@ -10,6 +9,7 @@ import ReportGenerator from "@/components/ReportGenerator";
 
 const Index = () => {
   const {
+    isReady,
     data,
     step,
     hasExisting,
@@ -18,21 +18,32 @@ const Index = () => {
     handleResume,
     handleFullReset,
     submitBrandModel,
-    submitBikeDetails,
+    submitVehicleDetails,
+    updateVehicleDraft,
     updateChecklistItem,
+    uploadItemPhoto,
+    removeItemPhoto,
     updateSectionIndex,
     completeChecklist,
-    updatePhoto,
+    uploadPhoto,
     removePhoto,
     completePhotos,
   } = useInspection();
+
+  if (!isReady) {
+    return (
+      <div className="min-h-screen flex items-center justify-center">
+        <div className="w-8 h-8 border-2 border-primary border-t-transparent rounded-full animate-spin" />
+      </div>
+    );
+  }
 
   if (step === 0) {
     return (
       <div className="max-w-lg mx-auto">
         <WelcomeScreen
-          onStart={handleNewInspection}
-          onResume={handleResume}
+          onStart={() => void handleNewInspection()}
+          onResume={() => void handleResume()}
           hasExisting={hasExisting}
         />
       </div>
@@ -45,9 +56,12 @@ const Index = () => {
     return (
       <div className="max-w-lg mx-auto">
         <BrandModelSelector
-          initialBrand={data.bike.brand}
-          initialModel={data.bike.model}
-          onSubmit={submitBrandModel}
+          initialVehicleType={data.vehicleType}
+          initialBrand={data.vehicle.brand}
+          initialModel={data.vehicle.model}
+          onSubmit={(vehicleType, brand, model) =>
+            void submitBrandModel(vehicleType, brand, model)
+          }
           onBack={() => goTo(0)}
         />
       </div>
@@ -57,9 +71,12 @@ const Index = () => {
   if (step === 2) {
     return (
       <div className="max-w-lg mx-auto">
-        <BikeDetailsForm
-          initial={loadBikeDetails() ?? data.bike}
-          onSubmit={submitBikeDetails}
+        <VehicleDetailsForm
+          key={data.vehicleType}
+          vehicleType={data.vehicleType}
+          initial={data.vehicle}
+          onDraftChange={updateVehicleDraft}
+          onSubmit={submitVehicleDetails}
           onBack={() => goTo(1)}
         />
       </div>
@@ -70,9 +87,12 @@ const Index = () => {
     return (
       <div className="max-w-lg mx-auto">
         <InspectionChecklist
+          vehicleType={data.vehicleType}
           items={data.checklist}
           currentSection={data.currentSection}
           onUpdateItem={updateChecklistItem}
+          onUploadItemPhoto={uploadItemPhoto}
+          onRemoveItemPhoto={removeItemPhoto}
           onSectionChange={updateSectionIndex}
           onComplete={completeChecklist}
           onBack={() => goTo(2)}
@@ -86,7 +106,7 @@ const Index = () => {
       <div className="max-w-lg mx-auto">
         <PhotoCapture
           photos={data.mandatoryPhotos}
-          onUpdatePhoto={updatePhoto}
+          onUploadPhoto={uploadPhoto}
           onRemovePhoto={removePhoto}
           onComplete={completePhotos}
           onBack={() => goTo(3)}
@@ -113,7 +133,7 @@ const Index = () => {
         <ReportGenerator
           data={data}
           onBack={() => goTo(5)}
-          onNewInspection={handleFullReset}
+          onNewInspection={() => void handleFullReset()}
         />
       </div>
     );
