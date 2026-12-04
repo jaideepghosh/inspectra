@@ -1,13 +1,15 @@
+import { useEffect } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Route, Routes } from "react-router-dom";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { InspectionProvider } from "@/lib/inspection-context";
+import { registerAuthTokenProvider } from "@/lib/auth-token";
+import { flushPendingPhotoSync } from "@/lib/media-store";
 import { useAuth0 } from "@auth0/auth0-react";
 import Index from "./pages/Index.tsx";
 import NotFound from "./pages/NotFound.tsx";
-import { Shield } from "lucide-react";
 import { Button } from "./components/ui/button.tsx";
 import { usePWAUpdate } from "@/hooks/usePWAUpdate";
 import { useNetworkStatus } from "@/hooks/useNetworkStatus";
@@ -15,9 +17,41 @@ import { useNetworkStatus } from "@/hooks/useNetworkStatus";
 const queryClient = new QueryClient();
 
 const App = () => {
-  const { isAuthenticated, isLoading, loginWithRedirect, logout } = useAuth0();
+  const {
+    isAuthenticated,
+    isLoading,
+    loginWithRedirect,
+    logout,
+    getIdTokenClaims,
+    getAccessTokenSilently,
+  } = useAuth0();
   usePWAUpdate();
   useNetworkStatus();
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      registerAuthTokenProvider(null);
+      return;
+    }
+
+    registerAuthTokenProvider(async () => {
+      if (import.meta.env.VITE_AUTH0_AUDIENCE) {
+        return getAccessTokenSilently();
+      }
+      const claims = await getIdTokenClaims();
+      return claims?.__raw ?? null;
+    });
+
+    void flushPendingPhotoSync();
+
+    const handleOnline = () => {
+      void flushPendingPhotoSync();
+    };
+    window.addEventListener("online", handleOnline);
+    return () => {
+      window.removeEventListener("online", handleOnline);
+    };
+  }, [isAuthenticated, getAccessTokenSilently, getIdTokenClaims]);
 
   if (isLoading) {
     return (
