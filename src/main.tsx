@@ -13,6 +13,12 @@ createRoot(document.getElementById("root")!).render(
       domain={auth0Domain}
       clientId={auth0ClientId}
       authorizationParams={{ redirect_uri: window.location.origin }}
+      onRedirectCallback={(appState) => {
+        const returnTo = appState?.returnTo;
+        if (typeof returnTo === "string" && returnTo.startsWith("/")) {
+          window.history.replaceState({}, document.title, returnTo);
+        }
+      }}
     >
       <App />
     </Auth0Provider>

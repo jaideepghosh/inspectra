@@ -71,8 +71,10 @@ export async function ensureSchema(): Promise<void> {
           started_at TIMESTAMPTZ NOT NULL,
           completed_at TIMESTAMPTZ,
           updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          revision BIGINT NOT NULL DEFAULT 0,
           PRIMARY KEY (user_id, id)
         );
+        ALTER TABLE inspections ADD COLUMN IF NOT EXISTS revision BIGINT NOT NULL DEFAULT 0;
         CREATE UNIQUE INDEX IF NOT EXISTS inspections_one_active_per_user
           ON inspections (user_id) WHERE is_active = TRUE;
         CREATE TABLE IF NOT EXISTS saved_reports (
@@ -91,6 +93,30 @@ export async function ensureSchema(): Promise<void> {
           updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
           PRIMARY KEY (user_id, vehicle_type)
         );
+        CREATE TABLE IF NOT EXISTS inspection_members (
+          inspection_id TEXT NOT NULL,
+          user_id TEXT NOT NULL,
+          joined_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          PRIMARY KEY (inspection_id, user_id)
+        );
+        CREATE INDEX IF NOT EXISTS inspection_members_user_idx
+          ON inspection_members (user_id, inspection_id);
+        CREATE TABLE IF NOT EXISTS inspection_changes (
+          inspection_id TEXT NOT NULL,
+          revision BIGINT NOT NULL,
+          mutation_id TEXT NOT NULL,
+          user_id TEXT NOT NULL,
+          field_path TEXT NOT NULL,
+          value JSONB NOT NULL,
+          changed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          PRIMARY KEY (inspection_id, revision),
+          UNIQUE (inspection_id, mutation_id)
+        );
+        CREATE INDEX IF NOT EXISTS inspection_changes_poll_idx
+          ON inspection_changes (inspection_id, revision);
+        INSERT INTO inspection_members (inspection_id, user_id)
+        SELECT id, user_id FROM inspections
+        ON CONFLICT (inspection_id, user_id) DO NOTHING;
       `);
     })().catch((error) => {
       schemaPromise = null;

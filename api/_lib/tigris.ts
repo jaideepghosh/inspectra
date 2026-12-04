@@ -61,3 +61,15 @@ export function buildTigrisObjectKey(
 ): string {
   return `inspections/${safeUserId}/${photoKey}`;
 }
+
+export function buildSharedTigrisObjectKey(photoKey: string): string {
+  return `shared-inspections/${photoKey}`;
+}
+
+export function buildInspectionOwnerTigrisObjectKey(
+  ownerUserId: string,
+  photoKey: string,
+): string {
+  const safeOwnerId = ownerUserId.replace(/[^a-zA-Z0-9_-]/g, "_");
+  return buildTigrisObjectKey(safeOwnerId, photoKey);
+}

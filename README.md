@@ -53,6 +53,7 @@ Automatically generate a **downloadable PDF report** containing inspection resul
 - **Export & Share:** Download, save, or share inspection reports for documentation or dispute resolution.
 - **Secure Authentication:** Enterprise-ready authentication and access control using **Auth0**.
 - **Privacy-Conscious:** Local-first handling of sensitive data with optional cloud sync in configured deployments.
+- **Collaborative Inspections:** Share an authenticated inspection link with peer inspectors. Checklist, vehicle details, photos, and completion updates synchronize through revision-based polling while each inspector keeps independent navigation.
 
 # Architecture
 
@@ -120,6 +121,7 @@ Run the migration in the Supabase SQL Editor:
 
 ```text
 supabase/migrations/001_initial_schema.sql
+supabase/migrations/002_collaborative_inspections.sql
 ```
 
 The API also runs an idempotent schema check on serverless cold starts, so the tables can be initialized automatically when the database user has permission to create them.
@@ -195,6 +197,7 @@ Configure this from the Tigris Dashboard or with the S3-compatible `PutBucketCor
 6. Complete the inspection and save the generated report.
 7. Open the `SAVED REPORTS` section and view, regenerate, or delete the report.
 8. Sign in with the same account in another browser and verify the active inspection, defaults, and saved reports are available there.
+9. From an active inspection, use `SHARE INSPECTION`, open the link in another authenticated browser, and verify that inspectors can update different checklist sections and see combined progress.
 
 An authenticated API request can be checked with:
 

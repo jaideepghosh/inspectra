@@ -12,6 +12,7 @@ import {
   VehicleDetails,
   VehicleType,
   ChecklistItem,
+  InspectionChange,
   SavedReport,
 } from "./types";
 import {
@@ -29,6 +30,7 @@ import {
   applyVehicleDetails,
   applyChecklistItemUpdate,
   applyMandatoryPhotoUpdate,
+  applyInspectionChange,
   collectPhotoKeys,
   saveReport,
   loadSavedReports,
@@ -45,6 +47,11 @@ import {
   syncActiveInspectionToRemote,
   syncSavedReportToRemote,
   syncVehicleDefaultsToRemote,
+  joinCollaborativeInspection,
+  pullCollaborativeInspection,
+  syncInspectionPatch,
+  flushPendingCollaborativePatches,
+  deleteCollaborativeInspection,
 } from "./data-sync";
 import {
   buildPhotoKey,
@@ -101,6 +108,8 @@ interface InspectionContextValue {
   openSavedReport: (report: SavedReport) => void;
   closeSavedReport: () => void;
   refreshFromRemote: () => Promise<void>;
+  loadSharedInspection: (inspectionId: string) => Promise<boolean>;
+  stopSharedInspection: () => void;
 }
 
 // ─────────────────────────────────────────────
@@ -124,6 +133,44 @@ export function InspectionProvider({ children }: { children: ReactNode }) {
 
   const dataRef = useRef<InspectionData | null>(null);
   const inspectionSyncTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const collaborativeIdRef = useRef<string | null>(null);
+  const collaborativeRevisionRef = useRef(0);
+  const collaborativePollTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const collaborativePollBackoff = useRef(0);
+  // TODO: Add member presence and recent activity indicators as a separate feature.
+
+  const createInspectionChanges = useCallback(
+    (previous: InspectionData, next: InspectionData): InspectionChange[] => {
+      const changedAt = new Date().toISOString();
+      const changes: InspectionChange[] = [];
+      const mutation = () => `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      (Object.keys(next.vehicle) as Array<keyof typeof next.vehicle>).forEach((key) => {
+        if (previous.vehicle[key] !== next.vehicle[key]) {
+          changes.push({ mutationId: mutation(), path: { kind: "vehicle", key }, value: next.vehicle[key], changedAt });
+        }
+      });
+      next.checklist.forEach((item) => {
+        const old = previous.checklist.find((candidate) => candidate.id === item.id);
+        if (!old) return;
+        (["status", "comment", "photoKey"] as const).forEach((key) => {
+          if (old[key] !== item[key]) {
+            changes.push({ mutationId: mutation(), path: { kind: "checklist", itemId: item.id, key }, value: item[key], changedAt });
+          }
+        });
+      });
+      next.mandatoryPhotos.forEach((photo) => {
+        const old = previous.mandatoryPhotos.find((candidate) => candidate.id === photo.id);
+        if (old?.photoKey !== photo.photoKey) {
+          changes.push({ mutationId: mutation(), path: { kind: "mandatoryPhoto", photoId: photo.id, key: "photoKey" }, value: photo.photoKey, changedAt });
+        }
+      });
+      if (previous.completedAt !== next.completedAt) {
+        changes.push({ mutationId: mutation(), path: { kind: "inspection", key: "completedAt" }, value: next.completedAt, changedAt });
+      }
+      return changes;
+    },
+    [],
+  );
 
   const scheduleInspectionSync = useCallback((inspection: InspectionData) => {
     if (inspectionSyncTimer.current) clearTimeout(inspectionSyncTimer.current);
@@ -134,14 +181,44 @@ export function InspectionProvider({ children }: { children: ReactNode }) {
 
   const commitInspection = useCallback(
     (next: InspectionData) => {
+      const previous = dataRef.current;
       const stamped = stampInspection(next);
+      if (collaborativeIdRef.current) {
+        stamped.revision = collaborativeRevisionRef.current;
+      }
       dataRef.current = stamped;
       setData(stamped);
       void saveInspection(stamped);
-      scheduleInspectionSync(stamped);
+      if (collaborativeIdRef.current && previous) {
+        const batch = {
+          inspectionId: collaborativeIdRef.current,
+          baseRevision: collaborativeRevisionRef.current,
+          changes: createInspectionChanges(previous, stamped),
+        };
+        if (batch.changes.length > 0) {
+          void syncInspectionPatch(batch).then((result) => {
+            if (!result) return;
+            collaborativeRevisionRef.current = result.revision;
+            const current = dataRef.current;
+            if (current) {
+              const remote = result.inspection;
+              dataRef.current = {
+                ...remote,
+                currentStep: current.currentStep,
+                currentSection: current.currentSection,
+                revision: result.revision,
+              };
+              setData(dataRef.current);
+              void saveInspection(dataRef.current);
+            }
+          });
+        }
+      } else {
+        scheduleInspectionSync(stamped);
+      }
       return stamped;
     },
-    [scheduleInspectionSync],
+    [createInspectionChanges, scheduleInspectionSync],
   );
 
   // Bootstrap from IndexedDB
@@ -188,16 +265,99 @@ export function InspectionProvider({ children }: { children: ReactNode }) {
         .map(saveVehicleDetails),
     );
 
-    dataRef.current = mergedInspection;
-    setData(mergedInspection);
-    setHasExisting(Boolean(mergedInspection));
+    if (!collaborativeIdRef.current) {
+      dataRef.current = mergedInspection;
+      setData(mergedInspection);
+      setHasExisting(Boolean(mergedInspection));
+    }
     setSavedReports(await loadSavedReports());
     setVehicleDefaults(mergedDefaults);
   }, []);
 
+  const stopSharedInspection = useCallback(() => {
+    collaborativeIdRef.current = null;
+    if (collaborativePollTimer.current) clearTimeout(collaborativePollTimer.current);
+    collaborativePollTimer.current = null;
+    collaborativePollBackoff.current = 0;
+  }, []);
+
+  const applyCollaborativeSnapshot = useCallback((remote: InspectionData, revision: number) => {
+    const current = dataRef.current;
+    const merged = {
+      ...remote,
+      currentStep: current?.currentStep ?? remote.currentStep ?? 1,
+      currentSection: current?.currentSection ?? 0,
+      revision,
+    };
+    collaborativeRevisionRef.current = revision;
+    dataRef.current = merged;
+    setData(merged);
+    setHasExisting(true);
+    void saveInspection(merged);
+  }, []);
+
+  const pollSharedInspection = useCallback(async (inspectionId: string) => {
+    if (collaborativeIdRef.current !== inspectionId) return;
+    const state = await pullCollaborativeInspection(
+      inspectionId,
+      collaborativeRevisionRef.current,
+    );
+    if (state?.inspection) {
+      applyCollaborativeSnapshot(state.inspection, state.revision);
+      collaborativePollBackoff.current = 0;
+    } else if (state?.changes?.length) {
+      let next = dataRef.current;
+      for (const delta of state.changes) {
+        if (!next) break;
+        for (const change of delta.changes) next = applyInspectionChange(next, change);
+        collaborativeRevisionRef.current = Math.max(collaborativeRevisionRef.current, delta.revision);
+      }
+      if (next) {
+        next = { ...next, revision: collaborativeRevisionRef.current };
+        dataRef.current = next;
+        setData(next);
+        void saveInspection(next);
+      }
+      collaborativePollBackoff.current = 0;
+    } else if (state) {
+      collaborativePollBackoff.current = 0;
+    } else {
+      collaborativePollBackoff.current = Math.min(collaborativePollBackoff.current + 1, 4);
+    }
+    const hidden = typeof document !== "undefined" && document.hidden;
+    const base = state?.retryAfterMs ?? (hidden ? 15000 : Math.min(2000 * 2 ** collaborativePollBackoff.current, 30000));
+    const jitter = Math.floor(Math.random() * 250);
+    collaborativePollTimer.current = setTimeout(() => void pollSharedInspection(inspectionId), base + jitter);
+  }, [applyCollaborativeSnapshot]);
+
+  const loadSharedInspection = useCallback(async (inspectionId: string): Promise<boolean> => {
+    stopSharedInspection();
+    collaborativeIdRef.current = inspectionId;
+    const joined = await joinCollaborativeInspection(inspectionId);
+    if (!joined) {
+      stopSharedInspection();
+      return false;
+    }
+    await flushPendingCollaborativePatches();
+    const state = await pullCollaborativeInspection(inspectionId);
+    if (!state?.inspection) {
+      stopSharedInspection();
+      return false;
+    }
+    applyCollaborativeSnapshot(state.inspection, state.revision);
+    setStep(Math.max(1, Math.min(state.inspection.currentStep || 1, 5)));
+    void pollSharedInspection(inspectionId);
+    return true;
+  }, [applyCollaborativeSnapshot, pollSharedInspection, stopSharedInspection]);
+
   useEffect(() => {
-    const onRemoteReady = () => void refreshFromRemote();
-    const onOnline = () => void refreshFromRemote();
+    const onRemoteReady = () => {
+      if (!collaborativeIdRef.current) void refreshFromRemote();
+    };
+    const onOnline = () => {
+      if (!collaborativeIdRef.current) void refreshFromRemote();
+      else void flushPendingCollaborativePatches();
+    };
     window.addEventListener("inspectra:auth-ready", onRemoteReady);
     window.addEventListener("online", onOnline);
     return () => {
@@ -205,6 +365,16 @@ export function InspectionProvider({ children }: { children: ReactNode }) {
       window.removeEventListener("online", onOnline);
     };
   }, [refreshFromRemote]);
+
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      if (document.hidden || !collaborativeIdRef.current) return;
+      if (collaborativePollTimer.current) clearTimeout(collaborativePollTimer.current);
+      void pollSharedInspection(collaborativeIdRef.current);
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => document.removeEventListener("visibilitychange", onVisibilityChange);
+  }, [pollSharedInspection]);
 
   useEffect(() => {
     if (isReady) void refreshFromRemote();
@@ -217,7 +387,9 @@ export function InspectionProvider({ children }: { children: ReactNode }) {
       const current = dataRef.current;
       if (current) {
         const next = commitInspection({ ...current, currentStep: s });
-        void syncActiveInspectionToRemote(next).then(() => flushPendingDataSync());
+        if (!collaborativeIdRef.current) {
+          void syncActiveInspectionToRemote(next).then(() => flushPendingDataSync());
+        }
       }
       window.scrollTo(0, 0);
     },
@@ -225,7 +397,8 @@ export function InspectionProvider({ children }: { children: ReactNode }) {
   );
 
   // ── Lifecycle ───────────────────────────────
-  const handleNewInspection = useCallback(async () => {
+  const handleNewInspection = useCallback(async (): Promise<InspectionData> => {
+    stopSharedInspection();
     await clearInspection();
     await deleteActiveInspectionRemote();
     const fresh = await createNewInspection("motorcycle");
@@ -235,26 +408,33 @@ export function InspectionProvider({ children }: { children: ReactNode }) {
     setStep(1);
     await syncActiveInspectionToRemote(fresh);
     window.scrollTo(0, 0);
-  }, []);
+    return fresh;
+  }, [stopSharedInspection]);
 
-  const handleResume = useCallback(async () => {
+  const handleResume = useCallback(async (): Promise<InspectionData | null> => {
     const existing = await loadInspection();
     if (existing) {
       dataRef.current = existing;
       setData(existing);
       setStep(existing.currentStep || 1);
     }
+    return existing;
   }, []);
 
   const handleFullReset = useCallback(async () => {
     await clearInspection();
-    await deleteActiveInspectionRemote();
+    if (collaborativeIdRef.current) {
+      await deleteCollaborativeInspection(collaborativeIdRef.current);
+      stopSharedInspection();
+    } else {
+      await deleteActiveInspectionRemote();
+    }
     dataRef.current = null;
     setData(null);
     setStep(0);
     setHasExisting(false);
     await flushPendingDataSync();
-  }, []);
+  }, [stopSharedInspection]);
 
   // ── Mutations ───────────────────────────────
   const submitBrandModel = useCallback(
@@ -304,7 +484,9 @@ export function InspectionProvider({ children }: { children: ReactNode }) {
       void syncVehicleDefaultsToRemote(next.vehicle);
       setVehicleDefaults((prev) => ({ ...prev, [vehicleType]: next.vehicle }));
       const committed = commitInspection({ ...next, currentStep: 2 });
-      void syncActiveInspectionToRemote(committed).then(() => flushPendingDataSync());
+      if (!collaborativeIdRef.current) {
+        void syncActiveInspectionToRemote(committed).then(() => flushPendingDataSync());
+      }
       setStep(2);
       window.scrollTo(0, 0);
     },
@@ -341,7 +523,9 @@ export function InspectionProvider({ children }: { children: ReactNode }) {
           ...applyVehicleDetails(current, vehicle),
           currentStep: 3,
         });
-        void syncActiveInspectionToRemote(committed).then(() => flushPendingDataSync());
+        if (!collaborativeIdRef.current) {
+          void syncActiveInspectionToRemote(committed).then(() => flushPendingDataSync());
+        }
       }
       setStep(3);
       window.scrollTo(0, 0);
@@ -404,7 +588,9 @@ export function InspectionProvider({ children }: { children: ReactNode }) {
     const current = dataRef.current;
     if (current) {
       const committed = commitInspection({ ...current, currentStep: 4 });
-      void syncActiveInspectionToRemote(committed).then(() => flushPendingDataSync());
+      if (!collaborativeIdRef.current) {
+        void syncActiveInspectionToRemote(committed).then(() => flushPendingDataSync());
+      }
     }
     setStep(4);
     window.scrollTo(0, 0);
@@ -444,7 +630,9 @@ export function InspectionProvider({ children }: { children: ReactNode }) {
         completedAt: new Date().toISOString(),
         currentStep: 5,
       });
-      void syncActiveInspectionToRemote(committed).then(() => flushPendingDataSync());
+      if (!collaborativeIdRef.current) {
+        void syncActiveInspectionToRemote(committed).then(() => flushPendingDataSync());
+      }
     }
     setStep(5);
     window.scrollTo(0, 0);
@@ -506,6 +694,8 @@ export function InspectionProvider({ children }: { children: ReactNode }) {
         openSavedReport,
         closeSavedReport,
         refreshFromRemote,
+        loadSharedInspection,
+        stopSharedInspection,
       }}
     >
       {children}

@@ -1,6 +1,7 @@
 import {
   ChecklistItem,
   InspectionData,
+  InspectionChange,
   SavedReport,
   VehicleDetails,
   VehicleType,
@@ -133,6 +134,32 @@ export function applyMandatoryPhotoUpdate(
       p.id === photoId ? { ...p, photoKey } : p,
     ),
   };
+}
+
+export function applyInspectionChange(
+  data: InspectionData,
+  change: InspectionChange,
+): InspectionData {
+  if (change.path.kind === "vehicle") {
+    const vehicle = { ...data.vehicle, [change.path.key]: change.value } as VehicleDetails;
+    return {
+      ...data,
+      vehicle,
+      vehicleType:
+        change.path.key === "vehicleType"
+          ? (change.value as VehicleType)
+          : data.vehicleType,
+    };
+  }
+  if (change.path.kind === "checklist") {
+    return applyChecklistItemUpdate(data, change.path.itemId, {
+      [change.path.key]: change.value,
+    } as Partial<Pick<ChecklistItem, "status" | "comment" | "photoKey">>);
+  }
+  if (change.path.kind === "mandatoryPhoto") {
+    return applyMandatoryPhotoUpdate(data, change.path.photoId, change.value);
+  }
+  return { ...data, completedAt: change.value };
 }
 
 export function getInspectionStats(data: InspectionData) {

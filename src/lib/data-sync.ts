@@ -4,18 +4,37 @@ import {
   idbGet,
   idbPut,
 } from "./idb";
-import type { InspectionData, SavedReport, VehicleDetails, VehicleType } from "./types";
+import type {
+  InspectionData,
+  InspectionPatchBatch,
+  InspectionPatchResponse,
+  InspectionDelta,
+  InspectionChange,
+  SavedReport,
+  VehicleDetails,
+  VehicleType,
+} from "./types";
 
 const PENDING_INSPECTION_KEY = "pending-inspection-sync";
 const PENDING_INSPECTION_DELETE_KEY = "pending-inspection-delete";
 const PENDING_REPORT_UPSERTS_KEY = "pending-report-upserts";
 const PENDING_REPORT_DELETES_KEY = "pending-report-deletes";
 const PENDING_DEFAULTS_KEY = "pending-defaults-sync";
+const PENDING_COLLABORATIVE_PATCHES_KEY = "pending-collaborative-patches";
+const PENDING_COLLABORATIVE_DELETES_KEY = "pending-collaborative-deletes";
+let collaborativePatchInFlight: Promise<InspectionPatchResponse | null> | null = null;
 
 export interface RemoteState {
   activeInspection: InspectionData | null;
   vehicleDefaults: Record<VehicleType, VehicleDetails | null>;
   reports: SavedReport[];
+}
+
+export interface CollaborativeRemoteState {
+  inspection: InspectionData | null;
+  revision: number;
+  changes: InspectionDelta[];
+  retryAfterMs?: number;
 }
 
 function isOnline(): boolean {
@@ -165,6 +184,8 @@ export async function flushPendingDataSync(): Promise<void> {
   for (const reportId of pendingDeletes) {
     await deleteSavedReportRemote(reportId);
   }
+  await flushPendingCollaborativeDeletes();
+  await flushPendingCollaborativePatches();
 }
 
 export async function pullRemoteState(): Promise<RemoteState | null> {
@@ -191,4 +212,151 @@ export async function pullRemoteState(): Promise<RemoteState | null> {
   } catch {
     return null;
   }
+}
+
+function collaborativePath(inspectionId: string, since?: number): string {
+  const query = new URLSearchParams({ id: inspectionId });
+  if (since !== undefined) query.set("since", String(since));
+  return `/api/inspections?${query.toString()}`;
+}
+
+export async function joinCollaborativeInspection(
+  inspectionId: string,
+): Promise<boolean> {
+  const response = await authorizedFetch(collaborativePath(inspectionId), {
+    method: "POST",
+  });
+  return Boolean(response?.ok);
+}
+
+export async function pullCollaborativeInspection(
+  inspectionId: string,
+  since?: number,
+): Promise<CollaborativeRemoteState | null> {
+  const response = await authorizedFetch(collaborativePath(inspectionId, since));
+  if (!response) return null;
+  if (response.status === 204) {
+    return { inspection: null, revision: since ?? 0, changes: [] };
+  }
+  if (response.status === 429) {
+    const retryAfter = response.headers.get("Retry-After");
+    const seconds = retryAfter ? Number(retryAfter) : NaN;
+    return {
+      inspection: null,
+      revision: since ?? 0,
+      changes: [],
+      retryAfterMs: Number.isFinite(seconds) ? Math.max(1000, seconds * 1000) : 30000,
+    };
+  }
+  if (!response.ok) return null;
+  try {
+    const body = (await response.json()) as {
+      inspection?: InspectionData;
+      revision?: number;
+      changes?: Array<{
+        revision: number;
+        mutationId: string;
+        path: InspectionChange["path"];
+        value: string | null;
+        changedAt: string;
+      }>;
+    };
+    return {
+      inspection: body.inspection ?? null,
+      revision: Number(body.revision ?? since ?? 0),
+      changes: (body.changes ?? []).map((change) => ({
+        inspectionId,
+        revision: Number(change.revision),
+        changes: [
+          {
+            mutationId: change.mutationId,
+            path: change.path,
+            value: change.value,
+            changedAt: change.changedAt,
+          },
+        ],
+      })),
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function getPendingCollaborativePatches(): Promise<Record<string, InspectionPatchBatch[]>> {
+  return (await idbGet<Record<string, InspectionPatchBatch[]>>("kv", PENDING_COLLABORATIVE_PATCHES_KEY)) ?? {};
+}
+
+async function queueCollaborativePatch(batch: InspectionPatchBatch): Promise<void> {
+  const pending = await getPendingCollaborativePatches();
+  const current = pending[batch.inspectionId] ?? [];
+  const byPath = new Map(current.flatMap((item) => item.changes).map((change) => [JSON.stringify(change.path), change]));
+  for (const change of batch.changes) byPath.set(JSON.stringify(change.path), change);
+  pending[batch.inspectionId] = [{ ...batch, changes: Array.from(byPath.values()) }];
+  await idbPut("kv", pending, PENDING_COLLABORATIVE_PATCHES_KEY);
+}
+
+async function removePendingCollaborativePatch(inspectionId: string, mutationIds: string[]): Promise<void> {
+  const pending = await getPendingCollaborativePatches();
+  const batches = pending[inspectionId] ?? [];
+  const remaining = batches.flatMap((batch) => batch.changes).filter((change) => !mutationIds.includes(change.mutationId));
+  if (remaining.length > 0) {
+    pending[inspectionId] = [{ ...batches[0], changes: remaining }];
+  } else {
+    delete pending[inspectionId];
+  }
+  await idbPut("kv", pending, PENDING_COLLABORATIVE_PATCHES_KEY);
+}
+
+export async function syncInspectionPatch(batch: InspectionPatchBatch): Promise<InspectionPatchResponse | null> {
+  const run = async (): Promise<InspectionPatchResponse | null> => {
+    const response = await authorizedFetch(`/api/inspections?id=${encodeURIComponent(batch.inspectionId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(batch),
+    });
+    if (!response?.ok) {
+      await queueCollaborativePatch(batch);
+      return null;
+    }
+    try {
+      const result = (await response.json()) as InspectionPatchResponse;
+      await removePendingCollaborativePatch(batch.inspectionId, result.acceptedMutationIds ?? []);
+      return result;
+    } catch {
+      await queueCollaborativePatch(batch);
+      return null;
+    }
+  };
+  if (collaborativePatchInFlight) await collaborativePatchInFlight;
+  collaborativePatchInFlight = run();
+  try {
+    return await collaborativePatchInFlight;
+  } finally {
+    collaborativePatchInFlight = null;
+  }
+}
+
+export async function flushPendingCollaborativePatches(): Promise<void> {
+  const pending = await getPendingCollaborativePatches();
+  for (const batches of Object.values(pending)) {
+    for (const batch of batches) await syncInspectionPatch(batch);
+  }
+}
+
+async function flushPendingCollaborativeDeletes(): Promise<void> {
+  const pending = (await idbGet<string[]>("kv", PENDING_COLLABORATIVE_DELETES_KEY)) ?? [];
+  for (const inspectionId of pending) await deleteCollaborativeInspection(inspectionId);
+}
+
+export async function deleteCollaborativeInspection(inspectionId: string): Promise<boolean> {
+  const response = await authorizedFetch(`/api/inspections?id=${encodeURIComponent(inspectionId)}`, {
+    method: "DELETE",
+  });
+  if (response?.ok) {
+    const pending = (await idbGet<string[]>("kv", PENDING_COLLABORATIVE_DELETES_KEY)) ?? [];
+    await idbPut("kv", pending.filter((id) => id !== inspectionId), PENDING_COLLABORATIVE_DELETES_KEY);
+    return true;
+  }
+  const pending = (await idbGet<string[]>("kv", PENDING_COLLABORATIVE_DELETES_KEY)) ?? [];
+  await idbPut("kv", Array.from(new Set([...pending, inspectionId])), PENDING_COLLABORATIVE_DELETES_KEY);
+  return false;
 }

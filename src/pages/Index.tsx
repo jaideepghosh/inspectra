@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { useNavigate, useParams } from "react-router-dom";
 import { useInspection } from "@/lib/inspection-context";
 import WelcomeScreen from "@/components/WelcomeScreen";
 import BrandModelSelector from "@/components/BrandModelSelector";
@@ -7,8 +8,20 @@ import InspectionChecklist from "@/components/InspectionChecklist";
 import PhotoCapture from "@/components/PhotoCapture";
 import InspectionSummary from "@/components/InspectionSummary";
 import ReportGenerator from "@/components/ReportGenerator";
+import ShareInspectionButton from "@/components/ShareInspectionButton";
+
+const ActiveInspectionShell = ({ inspectionId, children }: { inspectionId: string; children: ReactNode }) => (
+  <div className="max-w-lg mx-auto">
+    <div className="flex justify-end px-4 pt-4">
+      <ShareInspectionButton inspectionId={inspectionId} />
+    </div>
+    {children}
+  </div>
+);
 
 const Index = () => {
+  const navigate = useNavigate();
+  const { inspectionId } = useParams<{ inspectionId?: string }>();
   const {
     isReady,
     data,
@@ -34,8 +47,24 @@ const Index = () => {
     closeSavedReport,
     viewingReport,
     removeReport,
+    loadSharedInspection,
+    stopSharedInspection,
   } = useInspection();
   const [viewingStep, setViewingStep] = useState<5 | 6>(5);
+  const [sharedLoadState, setSharedLoadState] = useState<"idle" | "loading" | "ready" | "missing">("idle");
+
+  useEffect(() => {
+    if (!inspectionId || !isReady) return;
+    let active = true;
+    setSharedLoadState("loading");
+    void loadSharedInspection(inspectionId).then((ok) => {
+      if (active) setSharedLoadState(ok ? "ready" : "missing");
+    });
+    return () => {
+      active = false;
+      stopSharedInspection();
+    };
+  }, [inspectionId, isReady, loadSharedInspection, stopSharedInspection]);
 
   useEffect(() => {
     if (viewingReport) setViewingStep(5);
@@ -45,6 +74,20 @@ const Index = () => {
     return (
       <div className="min-h-screen flex items-center justify-center">
         <div className="w-8 h-8 border-2 border-primary border-t-transparent rounded-full animate-spin" />
+      </div>
+    );
+  }
+
+  if (inspectionId && sharedLoadState === "loading") {
+    return <div className="min-h-screen flex items-center justify-center"><div className="w-8 h-8 border-2 border-primary border-t-transparent rounded-full animate-spin" /></div>;
+  }
+
+  if (inspectionId && sharedLoadState === "missing") {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center px-6 text-center">
+        <h1 className="text-xl font-display font-bold text-foreground mb-2">Inspection unavailable</h1>
+        <p className="text-sm text-muted-foreground mb-5">This inspection was reset or the link is invalid.</p>
+        <button className="text-sm text-primary" onClick={() => navigate("/")}>Return home</button>
       </div>
     );
   }
@@ -75,8 +118,8 @@ const Index = () => {
     return (
       <div className="max-w-lg mx-auto">
         <WelcomeScreen
-          onStart={() => void handleNewInspection()}
-          onResume={() => void handleResume()}
+          onStart={() => void handleNewInspection().then((created) => navigate(`/inspection/${created.id}`))}
+          onResume={() => void handleResume().then((existing) => existing && navigate(`/inspection/${existing.id}`))}
           hasExisting={hasExisting}
           savedReports={savedReports}
           onOpenReport={openSavedReport}
@@ -90,7 +133,7 @@ const Index = () => {
 
   if (step === 1) {
     return (
-      <div className="max-w-lg mx-auto">
+      <ActiveInspectionShell inspectionId={data.id}>
         <BrandModelSelector
           initialVehicleType={data.vehicleType}
           initialBrand={data.vehicle.brand}
@@ -100,13 +143,13 @@ const Index = () => {
           }
           onBack={() => goTo(0)}
         />
-      </div>
+      </ActiveInspectionShell>
     );
   }
 
   if (step === 2) {
     return (
-      <div className="max-w-lg mx-auto">
+      <ActiveInspectionShell inspectionId={data.id}>
         <VehicleDetailsForm
           key={data.vehicleType}
           vehicleType={data.vehicleType}
@@ -115,13 +158,13 @@ const Index = () => {
           onSubmit={submitVehicleDetails}
           onBack={() => goTo(1)}
         />
-      </div>
+      </ActiveInspectionShell>
     );
   }
 
   if (step === 3) {
     return (
-      <div className="max-w-lg mx-auto">
+      <ActiveInspectionShell inspectionId={data.id}>
         <InspectionChecklist
           vehicleType={data.vehicleType}
           items={data.checklist}
@@ -133,13 +176,13 @@ const Index = () => {
           onComplete={completeChecklist}
           onBack={() => goTo(2)}
         />
-      </div>
+      </ActiveInspectionShell>
     );
   }
 
   if (step === 4) {
     return (
-      <div className="max-w-lg mx-auto">
+      <ActiveInspectionShell inspectionId={data.id}>
         <PhotoCapture
           photos={data.mandatoryPhotos}
           onUploadPhoto={uploadPhoto}
@@ -147,31 +190,31 @@ const Index = () => {
           onComplete={completePhotos}
           onBack={() => goTo(3)}
         />
-      </div>
+      </ActiveInspectionShell>
     );
   }
 
   if (step === 5) {
     return (
-      <div className="max-w-lg mx-auto">
+      <ActiveInspectionShell inspectionId={data.id}>
         <InspectionSummary
           data={data}
           onGenerateReport={() => goTo(6)}
           onBack={() => goTo(4)}
         />
-      </div>
+      </ActiveInspectionShell>
     );
   }
 
   if (step === 6) {
     return (
-      <div className="max-w-lg mx-auto">
+      <ActiveInspectionShell inspectionId={data.id}>
         <ReportGenerator
           data={data}
           onBack={() => goTo(5)}
-          onNewInspection={() => void handleFullReset()}
+          onNewInspection={() => void handleFullReset().then(() => navigate("/"))}
         />
-      </div>
+      </ActiveInspectionShell>
     );
   }
 

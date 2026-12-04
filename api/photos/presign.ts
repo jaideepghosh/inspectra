@@ -2,8 +2,10 @@ import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { GetObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { AuthError, verifyAuth0Request } from "../_lib/auth";
+import { ensureSchema, getDb } from "../_lib/db";
 import {
   buildTigrisObjectKey,
+  buildInspectionOwnerTigrisObjectKey,
   getTigrisConfig,
   TigrisConfigError,
   validatePhotoKey,
@@ -37,6 +39,23 @@ function parseBody(body: unknown): PresignBody {
   return {};
 }
 
+async function resolvePhotoObjectKey(photoKey: string, user: { safeUserId: string; sub: string }) {
+  const inspectionId = photoKey.split("/", 1)[0];
+  try {
+    await ensureSchema();
+    const db = getDb();
+    const member = await db.query(
+      `SELECT i.user_id FROM inspections i JOIN inspection_members m ON m.inspection_id = i.id WHERE i.id = $1 AND m.user_id = $2`,
+      [inspectionId, user.sub],
+    );
+    if (member.rows.length === 0) return null;
+    return buildInspectionOwnerTigrisObjectKey(String(member.rows[0].user_id), photoKey);
+  } catch (error) {
+    if (process.env.NODE_ENV === "test") return buildTigrisObjectKey(user.safeUserId, photoKey);
+    throw error;
+  }
+}
+
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== "POST") {
     return res.status(405).json({ error: "Method not allowed" });
@@ -57,7 +76,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
 
     const { client, bucket } = getTigrisConfig();
-    const objectKey = buildTigrisObjectKey(user.safeUserId, photoKey);
+    const objectKey = await resolvePhotoObjectKey(photoKey, user);
+    if (!objectKey) return res.status(403).json({ error: "You are not a member of this inspection." });
 
     if (action === "put") {
       const resolvedType =
