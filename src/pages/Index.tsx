@@ -8,15 +8,10 @@ import InspectionChecklist from "@/components/InspectionChecklist";
 import PhotoCapture from "@/components/PhotoCapture";
 import InspectionSummary from "@/components/InspectionSummary";
 import ReportGenerator from "@/components/ReportGenerator";
-import ShareInspectionButton from "@/components/ShareInspectionButton";
+import FloatingNavigation from "@/components/FloatingNavigation";
 
-const ActiveInspectionShell = ({ inspectionId, children }: { inspectionId: string; children: ReactNode }) => (
-  <div className="max-w-lg mx-auto">
-    <div className="flex justify-end px-4 pt-4">
-      <ShareInspectionButton inspectionId={inspectionId} />
-    </div>
-    {children}
-  </div>
+const ActiveInspectionShell = ({ children }: { children: ReactNode }) => (
+  <div className="max-w-lg mx-auto pb-24">{children}</div>
 );
 
 const Index = () => {
@@ -70,6 +65,34 @@ const Index = () => {
     if (viewingReport) setViewingStep(5);
   }, [viewingReport]);
 
+  const goHome = () => {
+    if (viewingReport) {
+      closeSavedReport();
+    } else if (step > 0) {
+      goTo(0);
+    }
+    if (inspectionId) navigate("/");
+  };
+
+  const startNewInspection = () => {
+    closeSavedReport();
+    void handleNewInspection().then(() => {
+      if (inspectionId) navigate("/");
+    });
+  };
+
+  const renderWithNavigation = (content: ReactNode) => (
+    <>
+      {content}
+      <FloatingNavigation
+        isInspectionActive={Boolean(data && step > 0 && !viewingReport)}
+        inspectionId={data?.id}
+        onHome={goHome}
+        onNewInspection={startNewInspection}
+      />
+    </>
+  );
+
   if (!isReady) {
     return (
       <div className="min-h-screen flex items-center justify-center">
@@ -93,7 +116,7 @@ const Index = () => {
   }
 
   if (viewingReport) {
-    return (
+    return renderWithNavigation(
       <div className="max-w-lg mx-auto">
         {viewingStep === 5 ? (
           <InspectionSummary
@@ -110,12 +133,12 @@ const Index = () => {
             onNewInspection={closeSavedReport}
           />
         )}
-      </div>
+      </div>,
     );
   }
 
   if (step === 0) {
-    return (
+    return renderWithNavigation(
       <div className="max-w-lg mx-auto">
         <WelcomeScreen
           onStart={() => void handleNewInspection()}
@@ -125,15 +148,15 @@ const Index = () => {
           onOpenReport={openSavedReport}
           onDeleteReport={(reportId) => void removeReport(reportId)}
         />
-      </div>
+      </div>,
     );
   }
 
   if (!data) return null;
 
   if (step === 1) {
-    return (
-      <ActiveInspectionShell inspectionId={data.id}>
+    return renderWithNavigation(
+      <ActiveInspectionShell>
         <BrandModelSelector
           initialVehicleType={data.vehicleType}
           initialBrand={data.vehicle.brand}
@@ -143,13 +166,13 @@ const Index = () => {
           }
           onBack={() => goTo(0)}
         />
-      </ActiveInspectionShell>
+      </ActiveInspectionShell>,
     );
   }
 
   if (step === 2) {
-    return (
-      <ActiveInspectionShell inspectionId={data.id}>
+    return renderWithNavigation(
+      <ActiveInspectionShell>
         <VehicleDetailsForm
           key={data.vehicleType}
           vehicleType={data.vehicleType}
@@ -158,13 +181,13 @@ const Index = () => {
           onSubmit={submitVehicleDetails}
           onBack={() => goTo(1)}
         />
-      </ActiveInspectionShell>
+      </ActiveInspectionShell>,
     );
   }
 
   if (step === 3) {
-    return (
-      <ActiveInspectionShell inspectionId={data.id}>
+    return renderWithNavigation(
+      <ActiveInspectionShell>
         <InspectionChecklist
           vehicleType={data.vehicleType}
           items={data.checklist}
@@ -176,13 +199,13 @@ const Index = () => {
           onComplete={completeChecklist}
           onBack={() => goTo(2)}
         />
-      </ActiveInspectionShell>
+      </ActiveInspectionShell>,
     );
   }
 
   if (step === 4) {
-    return (
-      <ActiveInspectionShell inspectionId={data.id}>
+    return renderWithNavigation(
+      <ActiveInspectionShell>
         <PhotoCapture
           photos={data.mandatoryPhotos}
           onUploadPhoto={uploadPhoto}
@@ -190,31 +213,31 @@ const Index = () => {
           onComplete={completePhotos}
           onBack={() => goTo(3)}
         />
-      </ActiveInspectionShell>
+      </ActiveInspectionShell>,
     );
   }
 
   if (step === 5) {
-    return (
-      <ActiveInspectionShell inspectionId={data.id}>
+    return renderWithNavigation(
+      <ActiveInspectionShell>
         <InspectionSummary
           data={data}
           onGenerateReport={() => goTo(6)}
           onBack={() => goTo(4)}
         />
-      </ActiveInspectionShell>
+      </ActiveInspectionShell>,
     );
   }
 
   if (step === 6) {
-    return (
-      <ActiveInspectionShell inspectionId={data.id}>
+    return renderWithNavigation(
+      <ActiveInspectionShell>
         <ReportGenerator
           data={data}
           onBack={() => goTo(5)}
           onNewInspection={() => void handleFullReset().then(() => navigate("/"))}
         />
-      </ActiveInspectionShell>
+      </ActiveInspectionShell>,
     );
   }
 
