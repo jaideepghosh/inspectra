@@ -16,6 +16,10 @@ import { useNetworkStatus } from "@/hooks/useNetworkStatus";
 
 const queryClient = new QueryClient();
 
+function getAuthReturnPath(): string {
+  return `${window.location.pathname}${window.location.search}${window.location.hash}`;
+}
+
 const App = () => {
   const {
     isAuthenticated,
@@ -125,6 +129,7 @@ const App = () => {
               <BrowserRouter>
                 <Routes>
                   <Route path="/" element={<Index />} />
+                  <Route path="/inspection/:inspectionId" element={<Index />} />
                   {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
                   <Route path="*" element={<NotFound />} />
                 </Routes>
@@ -141,7 +146,9 @@ const App = () => {
               <Button
                 className="w-full h-14 text-base font-display font-semibold"
                 size="lg"
-                onClick={() => loginWithRedirect()}
+                onClick={() =>
+                  loginWithRedirect({ appState: { returnTo: getAuthReturnPath() } })
+                }
               >
                 SIGN IN
               </Button>
@@ -152,6 +159,7 @@ const App = () => {
                 size="lg"
                 onClick={() =>
                   loginWithRedirect({
+                    appState: { returnTo: getAuthReturnPath() },
                     authorizationParams: { screen_hint: "signup" },
                   })
                 }

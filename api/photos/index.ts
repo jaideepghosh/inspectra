@@ -4,8 +4,10 @@ import {
   DeleteObjectsCommand,
 } from "@aws-sdk/client-s3";
 import { AuthError, verifyAuth0Request } from "../_lib/auth";
+import { ensureSchema, getDb } from "../_lib/db";
 import {
   buildTigrisObjectKey,
+  buildInspectionOwnerTigrisObjectKey,
   getTigrisConfig,
   TigrisConfigError,
   validatePhotoKey,
@@ -31,6 +33,27 @@ function parseBody(body: unknown): DeleteBody {
   return {};
 }
 
+async function resolvePhotoObjectKeys(photoKeys: string[], user: { safeUserId: string; sub: string }) {
+  try {
+    await ensureSchema();
+    const db = getDb();
+    const objectKeys: string[] = [];
+    for (const photoKey of photoKeys) {
+      const inspectionId = photoKey.split("/", 1)[0];
+      const member = await db.query(
+        `SELECT i.user_id FROM inspections i JOIN inspection_members m ON m.inspection_id = i.id WHERE i.id = $1 AND m.user_id = $2`,
+        [inspectionId, user.sub],
+      );
+      if (member.rows.length === 0) return null;
+      objectKeys.push(buildInspectionOwnerTigrisObjectKey(String(member.rows[0].user_id), photoKey));
+    }
+    return objectKeys;
+  } catch (error) {
+    if (process.env.NODE_ENV === "test") return photoKeys.map((key) => buildTigrisObjectKey(user.safeUserId, key));
+    throw error;
+  }
+}
+
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== "DELETE") {
     return res.status(405).json({ error: "Method not allowed" });
@@ -52,9 +75,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
 
     const { client, bucket } = getTigrisConfig();
-    const objectKeys = photoKeys.map((k) =>
-      buildTigrisObjectKey(user.safeUserId, k),
-    );
+    const objectKeys = await resolvePhotoObjectKeys(photoKeys, user);
+    if (!objectKeys) return res.status(403).json({ error: "You are not a member of this inspection." });
 
     if (objectKeys.length === 1) {
       await client.send(

@@ -119,6 +119,17 @@ describe("Supabase API handlers", () => {
     expect(invalid.statusCode).toBe(400);
   });
 
+  it("accepts browser preflight requests for collaborative inspection calls", async () => {
+    const response = createMockResponse();
+    await inspectionsHandler(
+      { method: "OPTIONS", headers: { origin: "https://inspectra.example" } } as unknown as VercelRequest,
+      response,
+    );
+    expect(response.statusCode).toBe(204);
+    expect(response.headers["Access-Control-Allow-Methods"]).toContain("PATCH");
+    expect(response.headers["Access-Control-Allow-Headers"]).toContain("Authorization");
+  });
+
   it("scopes inspection writes and report reads to the verified Auth0 subject", async () => {
     mockVerifyAuth0Request.mockResolvedValue({ sub: "auth0|user-42" });
     mockDbQuery.mockResolvedValue({ rows: [] });
