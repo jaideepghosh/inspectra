@@ -18,6 +18,7 @@ import {
   loadSavedReports,
   loadVehicleDetails,
   saveReport,
+  saveInspection,
   saveVehicleDetails,
 } from "@/lib/inspection-store";
 import { clearAllStoresForTesting } from "@/lib/idb";
@@ -138,6 +139,16 @@ describe("IndexedDB inspection & media store", () => {
 
     const motoDefaults = await loadVehicleDetails("motorcycle");
     expect(motoDefaults?.vin).toBe("MOTO-VIN-1");
+  });
+
+  it("repairs an empty persisted car checklist before rendering", async () => {
+    const inspection = await createNewInspection("car");
+    await saveInspection({ ...inspection, checklist: [], mandatoryPhotos: [] });
+
+    const loaded = await loadInspection();
+    expect(loaded?.checklist.length).toBeGreaterThan(50);
+    expect(loaded?.checklist[0].section).toBe("Vehicle Identity & Documents");
+    expect(loaded?.mandatoryPhotos).toHaveLength(8);
   });
 
   it("stores photo blobs, reads bytes for PDF, and cleans up unreferenced photos on report deletion", async () => {

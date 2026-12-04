@@ -291,13 +291,23 @@ async function queueCollaborativePatch(batch: InspectionPatchBatch): Promise<voi
   const current = pending[batch.inspectionId] ?? [];
   const byPath = new Map(current.flatMap((item) => item.changes).map((change) => [JSON.stringify(change.path), change]));
   for (const change of batch.changes) byPath.set(JSON.stringify(change.path), change);
-  pending[batch.inspectionId] = [{ ...batch, changes: Array.from(byPath.values()) }];
+  const previousReplacement = current.find((item) => item.replacement)?.replacement;
+  pending[batch.inspectionId] = [{
+    ...batch,
+    replacement: batch.replacement ?? previousReplacement,
+    changes: Array.from(byPath.values()),
+  }];
   await idbPut("kv", pending, PENDING_COLLABORATIVE_PATCHES_KEY);
 }
 
 async function removePendingCollaborativePatch(inspectionId: string, mutationIds: string[]): Promise<void> {
   const pending = await getPendingCollaborativePatches();
   const batches = pending[inspectionId] ?? [];
+  if (mutationIds.length === 0 && batches.some((batch) => batch.replacement)) {
+    delete pending[inspectionId];
+    await idbPut("kv", pending, PENDING_COLLABORATIVE_PATCHES_KEY);
+    return;
+  }
   const remaining = batches.flatMap((batch) => batch.changes).filter((change) => !mutationIds.includes(change.mutationId));
   if (remaining.length > 0) {
     pending[inspectionId] = [{ ...batches[0], changes: remaining }];

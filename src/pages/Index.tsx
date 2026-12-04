@@ -118,7 +118,7 @@ const Index = () => {
     return (
       <div className="max-w-lg mx-auto">
         <WelcomeScreen
-          onStart={() => void handleNewInspection().then((created) => navigate(`/inspection/${created.id}`))}
+          onStart={() => void handleNewInspection()}
           onResume={() => void handleResume().then((existing) => existing && navigate(`/inspection/${existing.id}`))}
           hasExisting={hasExisting}
           savedReports={savedReports}

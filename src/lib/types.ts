@@ -74,6 +74,11 @@ export interface InspectionPatchBatch {
   inspectionId: string;
   baseRevision: number;
   changes: InspectionChange[];
+  /** Vehicle-specific arrays must be replaced atomically when the type changes. */
+  replacement?: Pick<
+    InspectionData,
+    "vehicleType" | "vehicle" | "checklist" | "mandatoryPhotos"
+  >;
 }
 
 export interface InspectionDelta {

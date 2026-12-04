@@ -81,12 +81,72 @@ export async function saveInspection(data: InspectionData): Promise<void> {
   await idbPut("kv", data, CURRENT_INSPECTION_KEY);
 }
 
+function isItemStatus(value: unknown): value is ChecklistItem["status"] {
+  return value === "pending" || value === "pass" || value === "issue";
+}
+
+/** Repair inspections created with a different or older vehicle schema. */
+export function normalizeInspectionData(data: InspectionData): InspectionData {
+  const defaultChecklist = getDefaultChecklist(data.vehicleType);
+  const existingChecklist = new Map(
+    (Array.isArray(data.checklist) ? data.checklist : [])
+      .filter((item): item is ChecklistItem => Boolean(item && typeof item.id === "string"))
+      .map((item) => [item.id, item]),
+  );
+  const hasCanonicalChecklist =
+    existingChecklist.size === defaultChecklist.length &&
+    defaultChecklist.every(
+      (item) => existingChecklist.get(item.id)?.section === item.section,
+    );
+  const checklist = hasCanonicalChecklist
+    ? data.checklist
+    : defaultChecklist.map((item) => {
+        const existing = existingChecklist.get(item.id);
+        return existing
+          ? {
+              ...item,
+              status: isItemStatus(existing.status) ? existing.status : item.status,
+              comment: typeof existing.comment === "string" ? existing.comment : item.comment,
+              photoKey: typeof existing.photoKey === "string" ? existing.photoKey : null,
+            }
+          : item;
+      });
+
+  const defaultPhotos = getDefaultMandatoryPhotos(data.vehicleType);
+  const existingPhotos = new Map(
+    (Array.isArray(data.mandatoryPhotos) ? data.mandatoryPhotos : [])
+      .filter((photo) => Boolean(photo && typeof photo.id === "string"))
+      .map((photo) => [photo.id, photo]),
+  );
+  const hasCanonicalPhotos =
+    existingPhotos.size === defaultPhotos.length &&
+    defaultPhotos.every((photo) => existingPhotos.has(photo.id));
+  const mandatoryPhotos = hasCanonicalPhotos
+    ? data.mandatoryPhotos
+    : defaultPhotos.map((photo) => ({
+        ...photo,
+        photoKey:
+          typeof existingPhotos.get(photo.id)?.photoKey === "string"
+            ? existingPhotos.get(photo.id)?.photoKey ?? null
+            : null,
+      }));
+
+  if (checklist === data.checklist && mandatoryPhotos === data.mandatoryPhotos) {
+    return data;
+  }
+  return { ...data, checklist, mandatoryPhotos };
+}
+
 export function stampInspection(data: InspectionData): InspectionData {
   return { ...data, updatedAt: new Date().toISOString() };
 }
 
 export async function loadInspection(): Promise<InspectionData | null> {
-  return idbGet<InspectionData>("kv", CURRENT_INSPECTION_KEY);
+  const stored = await idbGet<InspectionData>("kv", CURRENT_INSPECTION_KEY);
+  if (!stored) return null;
+  const normalized = normalizeInspectionData(stored);
+  if (normalized !== stored) await saveInspection(normalized);
+  return normalized;
 }
 
 export async function clearInspection(): Promise<void> {
@@ -209,15 +269,16 @@ export async function mergeRemoteInspectionState(
 ): Promise<InspectionData | null> {
   const local = await loadInspection();
   if (!remote) return local;
+  const normalizedRemote = normalizeInspectionData(remote);
   if (
     local?.updatedAt &&
-    remote.updatedAt &&
-    local.updatedAt > remote.updatedAt
+    normalizedRemote.updatedAt &&
+    local.updatedAt > normalizedRemote.updatedAt
   ) {
     return local;
   }
-  await saveInspection(remote);
-  return remote;
+  await saveInspection(normalizedRemote);
+  return normalizedRemote;
 }
 
 export async function saveReport(
