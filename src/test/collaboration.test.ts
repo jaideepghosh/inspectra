@@ -112,4 +112,32 @@ describe("collaborative inspection state", () => {
     const pending = await idbGet<Record<string, unknown>>("kv", "pending-collaborative-patches");
     expect(pending?.[inspection.id]).toBeTruthy();
   });
+
+  it("transmits a vehicle schema replacement atomically", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    fetchSpy.mockResolvedValueOnce(
+      new Response(JSON.stringify({
+        inspection: { ...inspection, vehicleType: "car" },
+        revision: 3,
+        acceptedMutationIds: [],
+      }), { status: 200 }),
+    );
+
+    const replacement = {
+      vehicleType: "car" as const,
+      vehicle: { ...inspection.vehicle, vehicleType: "car" as const },
+      checklist: [{ ...inspection.checklist[0], id: "car-item-1" }],
+      mandatoryPhotos: [],
+    };
+    await syncInspectionPatch({
+      inspectionId: inspection.id,
+      baseRevision: 2,
+      changes: [],
+      replacement,
+    });
+
+    const request = fetchSpy.mock.calls[0]?.[1];
+    const body = JSON.parse(String(request?.body)) as { replacement?: typeof replacement };
+    expect(body.replacement).toEqual(replacement);
+  });
 });

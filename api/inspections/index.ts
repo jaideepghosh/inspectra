@@ -44,6 +44,19 @@ function isVehicleDetails(value: unknown): boolean {
     typeof value.odometer === "string";
 }
 
+function isInspectionReplacement(value: unknown): value is {
+  vehicleType: "car" | "motorcycle";
+  vehicle: JsonRecord;
+  checklist: unknown[];
+  mandatoryPhotos: unknown[];
+} {
+  if (!isRecord(value)) return false;
+  return (value.vehicleType === "car" || value.vehicleType === "motorcycle") &&
+    isVehicleDetails(value.vehicle) &&
+    (value.vehicle as JsonRecord).vehicleType === value.vehicleType &&
+    Array.isArray(value.checklist) && Array.isArray(value.mandatoryPhotos);
+}
+
 function isChange(value: unknown): value is Change {
   if (!isRecord(value) || typeof value.mutationId !== "string" || !isRecord(value.path)) return false;
   const path = value.path as JsonRecord;
@@ -169,6 +182,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           `SELECT revision, mutation_id, field_path, value, changed_at FROM inspection_changes WHERE inspection_id = $1 AND revision > $2 ORDER BY revision ASC`,
           [inspectionId, since],
         );
+        // A schema replacement advances the revision without a field-level
+        // change row. Send a snapshot so collaborators cannot combine the new
+        // vehicle type with the previous vehicle's checklist.
+        if (changes.rows.length < revision - since) {
+          return res.status(200).json({ inspection: inspectionFromRow(row), revision });
+        }
         if (changes.rows.length === 0) {
           if (typeof res.end === "function") return res.status(204).end();
           return res.status(200).json({ inspectionId, revision, changes: [] });
@@ -188,7 +207,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       await assertMember(db, inspectionId, user.sub);
       const body = parseBody(req.body);
       const changes = Array.isArray(body.changes) ? body.changes.filter(isChange) : [];
-      if (changes.length === 0 || changes.length > 50 || changes.some((change) => !validateChangeValue(change))) {
+      const replacement = body.replacement;
+      if ((!isInspectionReplacement(replacement) && changes.length === 0) ||
+          (replacement !== undefined && !isInspectionReplacement(replacement)) ||
+          changes.length > 50 || changes.some((change) => !validateChangeValue(change))) {
         return res.status(400).json({ error: "Invalid inspection changes." });
       }
       const client = await db.connect();
@@ -203,6 +225,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         const next = JSON.parse(JSON.stringify(inspectionFromRow(row))) as JsonRecord;
         let revision = Number(row.revision ?? 0);
         const acceptedMutationIds: string[] = [];
+
+        if (isInspectionReplacement(replacement)) {
+          next.vehicleType = replacement.vehicleType;
+          next.vehicle = replacement.vehicle;
+          next.checklist = replacement.checklist;
+          next.mandatoryPhotos = replacement.mandatoryPhotos;
+          // The revision gap is used by GET(since=...) to request a snapshot.
+          revision += 1;
+        }
 
         for (const change of changes) {
           const duplicate = await client.query(

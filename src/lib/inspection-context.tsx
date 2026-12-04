@@ -36,6 +36,7 @@ import {
   loadSavedReports,
   deleteSavedReport,
   stampInspection,
+  normalizeInspectionData,
   mergeRemoteInspectionState,
   replaceSavedReportsCache,
 } from "./inspection-store";
@@ -76,8 +77,8 @@ interface InspectionContextValue {
   goTo: (step: number) => void;
 
   // Inspection lifecycle
-  handleNewInspection: () => Promise<void>;
-  handleResume: () => Promise<void>;
+  handleNewInspection: () => Promise<InspectionData>;
+  handleResume: () => Promise<InspectionData | null>;
   handleFullReset: () => Promise<void>;
 
   // Data mutations
@@ -190,12 +191,28 @@ export function InspectionProvider({ children }: { children: ReactNode }) {
       setData(stamped);
       void saveInspection(stamped);
       if (collaborativeIdRef.current && previous) {
+        const checklistShapeChanged =
+          previous.vehicleType !== stamped.vehicleType ||
+          previous.checklist.map((item) => item.id).join("\u0000") !==
+            stamped.checklist.map((item) => item.id).join("\u0000") ||
+          previous.mandatoryPhotos.map((photo) => photo.id).join("\u0000") !==
+            stamped.mandatoryPhotos.map((photo) => photo.id).join("\u0000");
         const batch = {
           inspectionId: collaborativeIdRef.current,
           baseRevision: collaborativeRevisionRef.current,
           changes: createInspectionChanges(previous, stamped),
+          ...(checklistShapeChanged
+            ? {
+                replacement: {
+                  vehicleType: stamped.vehicleType,
+                  vehicle: stamped.vehicle,
+                  checklist: stamped.checklist,
+                  mandatoryPhotos: stamped.mandatoryPhotos,
+                },
+              }
+            : {}),
         };
-        if (batch.changes.length > 0) {
+        if (batch.changes.length > 0 || checklistShapeChanged) {
           void syncInspectionPatch(batch).then((result) => {
             if (!result) return;
             collaborativeRevisionRef.current = result.revision;
@@ -283,9 +300,10 @@ export function InspectionProvider({ children }: { children: ReactNode }) {
 
   const applyCollaborativeSnapshot = useCallback((remote: InspectionData, revision: number) => {
     const current = dataRef.current;
+    const normalizedRemote = normalizeInspectionData(remote);
     const merged = {
-      ...remote,
-      currentStep: current?.currentStep ?? remote.currentStep ?? 1,
+      ...normalizedRemote,
+      currentStep: current?.currentStep ?? normalizedRemote.currentStep ?? 1,
       currentSection: current?.currentSection ?? 0,
       revision,
     };
@@ -294,6 +312,34 @@ export function InspectionProvider({ children }: { children: ReactNode }) {
     setData(merged);
     setHasExisting(true);
     void saveInspection(merged);
+
+    if (normalizedRemote !== remote && collaborativeIdRef.current) {
+      void syncInspectionPatch({
+        inspectionId: collaborativeIdRef.current,
+        baseRevision: revision,
+        changes: [],
+        replacement: {
+          vehicleType: merged.vehicleType,
+          vehicle: merged.vehicle,
+          checklist: merged.checklist,
+          mandatoryPhotos: merged.mandatoryPhotos,
+        },
+      }).then((result) => {
+        if (!result) return;
+        collaborativeRevisionRef.current = result.revision;
+        const latest = dataRef.current;
+        if (!latest) return;
+        const repaired = {
+          ...result.inspection,
+          currentStep: latest.currentStep,
+          currentSection: latest.currentSection,
+          revision: result.revision,
+        };
+        dataRef.current = repaired;
+        setData(repaired);
+        void saveInspection(repaired);
+      });
+    }
   }, []);
 
   const pollSharedInspection = useCallback(async (inspectionId: string) => {
