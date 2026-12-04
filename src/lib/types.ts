@@ -20,9 +20,8 @@ export interface ChecklistItem {
   status: ItemStatus;
   comment: string;
   /**
-   * Local IndexedDB media key (`${inspectionId}/${id}`).
-   * TODO(post-MVP: Cloudflare R2): Maps 1:1 to remote R2 object key
-   * `inspections/${userId}/${inspectionId}/${id}.jpg` (paired with remoteKey / syncStatus).
+   * Media key (`${inspectionId}/${id}`) stored locally in IndexedDB and synced
+   * to Tigris under `inspections/${safeUserId}/${inspectionId}/${id}`.
    */
   photoKey: string | null;
 }
@@ -32,8 +31,8 @@ export interface MandatoryPhoto {
   label: string;
   description: string;
   /**
-   * Local IndexedDB media key (`${inspectionId}/${id}`).
-   * TODO(post-MVP: Cloudflare R2): Maps 1:1 to remote R2 object key.
+   * Media key (`${inspectionId}/${id}`) stored locally in IndexedDB and synced
+   * to Tigris under `inspections/${safeUserId}/${inspectionId}/${id}`.
    */
   photoKey: string | null;
 }
