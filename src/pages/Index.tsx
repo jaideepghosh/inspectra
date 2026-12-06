@@ -9,6 +9,7 @@ import PhotoCapture from "@/components/PhotoCapture";
 import InspectionSummary from "@/components/InspectionSummary";
 import ReportGenerator from "@/components/ReportGenerator";
 import FloatingNavigation from "@/components/FloatingNavigation";
+import DraftConflictDialog from "@/components/DraftConflictDialog";
 
 const ActiveInspectionShell = ({ children }: { children: ReactNode }) => (
   <div className="max-w-lg mx-auto pb-24">{children}</div>
@@ -22,10 +23,15 @@ const Index = () => {
     data,
     step,
     hasExisting,
+    drafts,
+    draftConflict,
     goTo,
     handleNewInspection,
     handleResume,
-    handleFullReset,
+    resumeDraft,
+    removeDraft,
+    resolveDraftConflict,
+    cancelDraftConflict,
     submitBrandModel,
     submitVehicleDetails,
     updateVehicleDraft,
@@ -46,14 +52,16 @@ const Index = () => {
     stopSharedInspection,
   } = useInspection();
   const [viewingStep, setViewingStep] = useState<5 | 6>(5);
+  const [startingInspection, setStartingInspection] = useState(false);
   const [sharedLoadState, setSharedLoadState] = useState<"idle" | "loading" | "ready" | "missing">("idle");
 
   useEffect(() => {
     if (!inspectionId || !isReady) return;
     let active = true;
-    setSharedLoadState("loading");
+    const localInspectionReady = data?.id === inspectionId && step > 0;
+    setSharedLoadState(localInspectionReady ? "ready" : "loading");
     void loadSharedInspection(inspectionId).then((ok) => {
-      if (active) setSharedLoadState(ok ? "ready" : "missing");
+      if (active) setSharedLoadState(ok || localInspectionReady ? "ready" : "missing");
     });
     return () => {
       active = false;
@@ -75,10 +83,14 @@ const Index = () => {
   };
 
   const startNewInspection = () => {
+    if (startingInspection) return;
+    setStartingInspection(true);
     closeSavedReport();
-    void handleNewInspection().then(() => {
-      if (inspectionId) navigate("/");
-    });
+    void handleNewInspection().then((created) => {
+      navigate(`/inspection/${created.id}`);
+    }).catch((error) => {
+      console.error("Unable to start inspection", error);
+    }).finally(() => setStartingInspection(false));
   };
 
   const renderWithNavigation = (content: ReactNode) => (
@@ -89,7 +101,20 @@ const Index = () => {
         inspectionId={data?.id}
         onHome={goHome}
         onNewInspection={startNewInspection}
+        newInspectionLoading={startingInspection}
       />
+      {draftConflict && (
+        <DraftConflictDialog
+          draft={draftConflict.existingDraft}
+          onContinue={() =>
+            void resolveDraftConflict("continue").then(
+              (draft) => draft && navigate(`/inspection/${draft.id}`),
+            )
+          }
+          onStartNew={() => void resolveDraftConflict("new")}
+          onCancel={cancelDraftConflict}
+        />
+      )}
     </>
   );
 
@@ -141,9 +166,21 @@ const Index = () => {
     return renderWithNavigation(
       <div className="max-w-lg mx-auto">
         <WelcomeScreen
-          onStart={() => void handleNewInspection()}
+          onStart={() =>
+            startNewInspection()
+          }
+          isStarting={startingInspection}
           onResume={() => void handleResume().then((existing) => existing && navigate(`/inspection/${existing.id}`))}
           hasExisting={hasExisting}
+          drafts={drafts}
+          onResumeDraft={(draft) =>
+            void resumeDraft(draft.id).then((loaded) =>
+              loaded && navigate(`/inspection/${loaded.id}`),
+            )
+          }
+          onDeleteDraft={(draftId) => {
+            if (window.confirm("Delete this inspection draft?")) void removeDraft(draftId);
+          }}
           savedReports={savedReports}
           onOpenReport={openSavedReport}
           onDeleteReport={(reportId) => void removeReport(reportId)}
@@ -164,7 +201,7 @@ const Index = () => {
           onSubmit={(vehicleType, brand, model) =>
             void submitBrandModel(vehicleType, brand, model)
           }
-          onBack={() => goTo(0)}
+          onBack={goHome}
         />
       </ActiveInspectionShell>,
     );
@@ -235,7 +272,9 @@ const Index = () => {
         <ReportGenerator
           data={data}
           onBack={() => goTo(5)}
-          onNewInspection={() => void handleFullReset().then(() => navigate("/"))}
+          onNewInspection={() =>
+            startNewInspection()
+          }
         />
       </ActiveInspectionShell>,
     );

@@ -12,8 +12,11 @@ import {
   applyMandatoryPhotoUpdate,
   createEmptyVehicleDetails,
   createNewInspection,
+  deleteDraft,
   deleteSavedReport,
+  findDraftsByVin,
   getInspectionStats,
+  loadDrafts,
   loadInspection,
   loadSavedReports,
   loadVehicleDetails,
@@ -149,6 +152,26 @@ describe("IndexedDB inspection & media store", () => {
     expect(loaded?.checklist.length).toBeGreaterThan(50);
     expect(loaded?.checklist[0].section).toBe("Vehicle Identity & Documents");
     expect(loaded?.mandatoryPhotos).toHaveLength(8);
+  });
+
+  it("persists and finds multiple drafts by normalized VIN", async () => {
+    const first = await createNewInspection("car");
+    const second = await createNewInspection("motorcycle");
+    await saveInspection({
+      ...first,
+      vehicle: { ...first.vehicle, vin: " vin-123 " },
+    });
+    await saveInspection({
+      ...second,
+      vehicle: { ...second.vehicle, vin: "MOTO-456" },
+    });
+
+    const drafts = await loadDrafts();
+    expect(drafts.map((draft) => draft.id)).toEqual(expect.arrayContaining([first.id, second.id]));
+    expect((await findDraftsByVin("VIN-123")).map((draft) => draft.id)).toContain(first.id);
+    await deleteDraft(first.id);
+    expect((await loadDrafts()).map((draft) => draft.id)).not.toContain(first.id);
+    expect((await loadDrafts()).map((draft) => draft.id)).toContain(second.id);
   });
 
   it("stores photo blobs, reads bytes for PDF, and cleans up unreferenced photos on report deletion", async () => {

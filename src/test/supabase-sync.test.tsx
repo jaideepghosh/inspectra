@@ -6,6 +6,8 @@ import { registerAuthTokenProvider } from "@/lib/auth-token";
 import {
   flushPendingDataSync,
   pullRemoteState,
+  syncDraftToRemote,
+  deleteDraftRemote,
   syncActiveInspectionToRemote,
   syncSavedReportToRemote,
   deleteSavedReportRemote,
@@ -32,6 +34,7 @@ vi.mock("pg", () => ({
 }));
 
 import inspectionsHandler from "../../api/inspections/index";
+import draftsHandler from "../../api/drafts/index";
 import reportsHandler from "../../api/reports/index";
 import { AuthError } from "../../api/_lib/auth";
 
@@ -158,6 +161,25 @@ describe("Supabase API handlers", () => {
     );
     expect(reportRead?.[1]).toEqual(["auth0|user-42"]);
   });
+
+  it("accepts authenticated draft upserts without replacing other drafts", async () => {
+    mockVerifyAuth0Request.mockResolvedValue({ sub: "auth0|draft-owner" });
+    const response = createMockResponse();
+    await draftsHandler(
+      {
+        method: "PUT",
+        headers: { authorization: "Bearer token" },
+        body: { draft: inspection },
+      } as unknown as VercelRequest,
+      response,
+    );
+
+    expect(response.statusCode).toBe(200);
+    const draftWrite = mockDbQuery.mock.calls.find((call) =>
+      String(call[0]).includes("INSERT INTO inspections") && String(call[0]).includes("is_draft"),
+    );
+    expect(draftWrite?.[1][0]).toBe("auth0|draft-owner");
+  });
 });
 
 describe("Offline-first data sync", () => {
@@ -169,12 +191,16 @@ describe("Offline-first data sync", () => {
 
   it("queues offline inspection and report mutations, then flushes them", async () => {
     await syncActiveInspectionToRemote(inspection);
+    await syncDraftToRemote(inspection);
     await syncSavedReportToRemote(report);
     await deleteSavedReportRemote(report.id);
 
     expect(await idbGet("kv", "pending-inspection-sync")).toEqual(inspection);
+    expect(await idbGet("kv", "pending-draft-upserts")).toHaveProperty(inspection.id);
     expect(await idbGet("kv", "pending-report-upserts")).toHaveProperty(report.id);
     expect(await idbGet("kv", "pending-report-deletes")).toContain(report.id);
+    await deleteDraftRemote(inspection.id);
+    expect(await idbGet("kv", "pending-draft-deletes")).toContain(inspection.id);
 
     Object.defineProperty(navigator, "onLine", { configurable: true, value: true });
     vi.spyOn(globalThis, "fetch").mockResolvedValue(
@@ -182,6 +208,8 @@ describe("Offline-first data sync", () => {
     );
     await flushPendingDataSync();
     expect(await idbGet("kv", "pending-inspection-sync")).toBeNull();
+    expect(await idbGet("kv", "pending-draft-upserts")).toEqual({});
+    expect(await idbGet("kv", "pending-draft-deletes")).toEqual([]);
   });
 
   it("pulls remote inspection and report state", async () => {
@@ -223,5 +251,30 @@ describe("Saved reports UI", () => {
     fireEvent.click(screen.getByRole("button", { name: /delete report/i }));
     expect(onOpenReport).toHaveBeenCalledWith(report);
     expect(onDeleteReport).toHaveBeenCalledWith(report.id);
+  });
+
+  it("renders drafts beside saved reports", () => {
+    const onResumeDraft = vi.fn();
+    const onDeleteDraft = vi.fn();
+    render(
+      <WelcomeScreen
+        onStart={vi.fn()}
+        onResume={vi.fn()}
+        hasExisting
+        drafts={[inspection]}
+        onResumeDraft={onResumeDraft}
+        onDeleteDraft={onDeleteDraft}
+        savedReports={[report]}
+        onOpenReport={vi.fn()}
+        onDeleteReport={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("DRAFTS")).toBeInTheDocument();
+    expect(screen.getByText("SAVED REPORTS")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /continue/i }));
+    fireEvent.click(screen.getByRole("button", { name: /delete draft/i }));
+    expect(onResumeDraft).toHaveBeenCalledWith(inspection);
+    expect(onDeleteDraft).toHaveBeenCalledWith(inspection.id);
   });
 });

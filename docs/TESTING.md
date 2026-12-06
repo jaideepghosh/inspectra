@@ -61,15 +61,16 @@ Verify the complete vehicle inspection workflow.
 1. Open Inspectra.
 2. Sign in using Auth0.
 3. Start a new car or motorcycle inspection.
-4. Enter vehicle information.
-5. Navigate through the inspection sections.
-6. Mark checklist items as Pass or Issue.
-7. Add comments to checklist items.
-8. Capture mandatory photographs.
-9. Attach additional photographs to relevant checklist items.
-10. Verify inspection progress and validation.
-11. Complete the inspection.
-12. Generate and download the PDF report.
+4. Confirm the inspection is redirected to an inspection route and appears under `DRAFTS` on the home page.
+5. Enter vehicle information.
+6. Navigate through the inspection sections.
+7. Mark checklist items as Pass or Issue.
+8. Add comments to checklist items.
+9. Capture mandatory photographs.
+10. Attach additional photographs to relevant checklist items.
+11. Verify inspection progress and validation.
+12. Complete the inspection.
+13. Generate and download the PDF report.
 
 Verify that:
 
@@ -79,6 +80,20 @@ Verify that:
 - Additional photographs are associated with the correct checklist items.
 - Comments appear in the generated report.
 - The report contains the expected timestamps and photographic evidence.
+- Saving the report removes the corresponding draft.
+
+### Draft Resume and VIN Conflict Testing
+
+Verify that unfinished inspections can be resumed safely.
+
+1. Start an inspection and enter a VIN.
+2. Return to the home page before completing the inspection.
+3. Confirm the draft appears with a `CONTINUE` action.
+4. Continue the draft and verify that vehicle and checklist data are retained.
+5. Start another inspection and submit the same VIN.
+6. Confirm the application offers `Continue Draft` and `Start New` choices.
+7. Test both choices and verify that the selected draft remains active.
+8. Delete a draft and confirm it is removed locally and from the cloud after synchronization.
 
 ## 4. Offline Synchronization Testing
 
@@ -249,6 +264,10 @@ Use this checklist when validating significant changes.
 ### Core Inspection
 
 - [ ] Inspection creation
+- [ ] Draft appears on the home page
+- [ ] Draft continuation
+- [ ] Same-VIN draft conflict handling
+- [ ] Draft deletion
 - [ ] Vehicle information updates
 - [ ] Checklist Pass/Issue selection
 - [ ] Comments and issue descriptions
@@ -266,6 +285,7 @@ Use this checklist when validating significant changes.
 - [ ] Report viewing
 - [ ] Report regeneration
 - [ ] Report deletion
+- [ ] Draft removal after report save
 
 ### Offline and Persistence
 

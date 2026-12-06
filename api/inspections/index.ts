@@ -203,6 +203,27 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       return res.status(200).json({ inspection: inspectionFromRow(row), revision });
     }
 
+    if (req.method === "GET" && !inspectionId) {
+      const activeResult = await db.query(
+        `SELECT id, vehicle_type, vehicle, checklist, mandatory_photos, current_step, current_section, started_at, completed_at, updated_at, revision FROM inspections WHERE user_id = $1 AND is_active = TRUE ORDER BY updated_at DESC LIMIT 1`,
+        [user.sub],
+      );
+      const defaultsResult = await db.query(
+        `SELECT vehicle_type, details FROM vehicle_defaults WHERE user_id = $1`,
+        [user.sub],
+      );
+      const vehicleDefaults: Record<string, unknown> = {};
+      for (const row of defaultsResult.rows as JsonRecord[]) {
+        vehicleDefaults[String(row.vehicle_type)] = row.details;
+      }
+      return res.status(200).json({
+        activeInspection: activeResult.rows[0]
+          ? inspectionFromRow(activeResult.rows[0] as JsonRecord)
+          : null,
+        vehicleDefaults,
+      });
+    }
+
     if (req.method === "PATCH" && inspectionId) {
       await assertMember(db, inspectionId, user.sub);
       const body = parseBody(req.body);

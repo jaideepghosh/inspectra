@@ -53,6 +53,13 @@ export interface InspectionData {
   revision?: number;
 }
 
+export interface DraftConflict {
+  currentDraftId: string;
+  existingDraft: InspectionData;
+}
+
+export type DraftConflictChoice = "continue" | "new";
+
 export type InspectionFieldPath =
   | { kind: "vehicle"; key: keyof VehicleDetails }
   | {

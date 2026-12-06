@@ -65,7 +65,7 @@ Automatically generate downloadable PDF reports containing vehicle information, 
 
 ### Offline-First Storage
 
-Inspections are saved locally using IndexedDB. Changes made while offline are queued and synchronized when authentication and network connectivity become available.
+New inspections are immediately saved as drafts in IndexedDB and displayed on the home page alongside saved reports. Draft changes made while offline are queued and synchronized when authentication and network connectivity become available. Saving a report removes its draft.
 
 ### Collaborative Inspections
 

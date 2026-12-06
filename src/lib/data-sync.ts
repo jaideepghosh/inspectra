@@ -17,6 +17,8 @@ import type {
 
 const PENDING_INSPECTION_KEY = "pending-inspection-sync";
 const PENDING_INSPECTION_DELETE_KEY = "pending-inspection-delete";
+const PENDING_DRAFT_UPSERTS_KEY = "pending-draft-upserts";
+const PENDING_DRAFT_DELETES_KEY = "pending-draft-deletes";
 const PENDING_REPORT_UPSERTS_KEY = "pending-report-upserts";
 const PENDING_REPORT_DELETES_KEY = "pending-report-deletes";
 const PENDING_DEFAULTS_KEY = "pending-defaults-sync";
@@ -26,6 +28,7 @@ let collaborativePatchInFlight: Promise<InspectionPatchResponse | null> | null =
 
 export interface RemoteState {
   activeInspection: InspectionData | null;
+  drafts: InspectionData[];
   vehicleDefaults: Record<VehicleType, VehicleDetails | null>;
   reports: SavedReport[];
 }
@@ -79,6 +82,45 @@ export async function syncActiveInspectionToRemote(
     return false;
   }
   await idbDelete("kv", PENDING_INSPECTION_KEY);
+  return true;
+}
+
+export async function syncDraftToRemote(draft: InspectionData): Promise<boolean> {
+  const response = await authorizedFetch("/api/drafts", {
+    method: "PUT",
+    body: JSON.stringify({ draft }),
+  });
+  if (!response?.ok) {
+    const pending =
+      (await idbGet<Record<string, InspectionData>>("kv", PENDING_DRAFT_UPSERTS_KEY)) ?? {};
+    pending[draft.id] = draft;
+    await idbPut("kv", pending, PENDING_DRAFT_UPSERTS_KEY);
+    return false;
+  }
+  const pending =
+    (await idbGet<Record<string, InspectionData>>("kv", PENDING_DRAFT_UPSERTS_KEY)) ?? {};
+  delete pending[draft.id];
+  await idbPut("kv", pending, PENDING_DRAFT_UPSERTS_KEY);
+  const pendingDeletes = (await idbGet<string[]>("kv", PENDING_DRAFT_DELETES_KEY)) ?? [];
+  await idbPut("kv", pendingDeletes.filter((id) => id !== draft.id), PENDING_DRAFT_DELETES_KEY);
+  return true;
+}
+
+export async function deleteDraftRemote(draftId: string): Promise<boolean> {
+  const response = await authorizedFetch(`/api/drafts?id=${encodeURIComponent(draftId)}`, {
+    method: "DELETE",
+  });
+  if (!response?.ok) {
+    const pending = (await idbGet<string[]>("kv", PENDING_DRAFT_DELETES_KEY)) ?? [];
+    await idbPut("kv", Array.from(new Set([...pending, draftId])), PENDING_DRAFT_DELETES_KEY);
+    return false;
+  }
+  const pending = (await idbGet<string[]>("kv", PENDING_DRAFT_DELETES_KEY)) ?? [];
+  await idbPut("kv", pending.filter((id) => id !== draftId), PENDING_DRAFT_DELETES_KEY);
+  const pendingUpserts =
+    (await idbGet<Record<string, InspectionData>>("kv", PENDING_DRAFT_UPSERTS_KEY)) ?? {};
+  delete pendingUpserts[draftId];
+  await idbPut("kv", pendingUpserts, PENDING_DRAFT_UPSERTS_KEY);
   return true;
 }
 
@@ -167,6 +209,15 @@ export async function flushPendingDataSync(): Promise<void> {
   const pendingInspection = await idbGet<InspectionData>("kv", PENDING_INSPECTION_KEY);
   if (pendingInspection) await syncActiveInspectionToRemote(pendingInspection);
 
+  const pendingDraftDeletes = (await idbGet<string[]>("kv", PENDING_DRAFT_DELETES_KEY)) ?? [];
+  for (const draftId of pendingDraftDeletes) await deleteDraftRemote(draftId);
+
+  const pendingDrafts =
+    (await idbGet<Record<string, InspectionData>>("kv", PENDING_DRAFT_UPSERTS_KEY)) ?? {};
+  for (const draft of Object.values(pendingDrafts)) {
+    if (!pendingDraftDeletes.includes(draft.id)) await syncDraftToRemote(draft);
+  }
+
   const pendingDefaults =
     (await idbGet<Record<string, VehicleDetails>>("kv", PENDING_DEFAULTS_KEY)) ?? {};
   for (const vehicle of Object.values(pendingDefaults)) {
@@ -189,20 +240,23 @@ export async function flushPendingDataSync(): Promise<void> {
 }
 
 export async function pullRemoteState(): Promise<RemoteState | null> {
-  const [inspectionResponse, reportsResponse] = await Promise.all([
+  const [inspectionResponse, draftsResponse, reportsResponse] = await Promise.all([
     authorizedFetch("/api/inspections"),
+    authorizedFetch("/api/drafts"),
     authorizedFetch("/api/reports"),
   ]);
-  if (!inspectionResponse?.ok || !reportsResponse?.ok) return null;
+  if (!inspectionResponse?.ok || !draftsResponse?.ok || !reportsResponse?.ok) return null;
 
   try {
     const inspection = (await inspectionResponse.json()) as {
       activeInspection?: InspectionData | null;
       vehicleDefaults?: Record<VehicleType, VehicleDetails | null>;
     };
+    const draftsBody = (await draftsResponse.json()) as { drafts?: InspectionData[] };
     const reports = (await reportsResponse.json()) as { reports?: SavedReport[] };
     return {
       activeInspection: inspection.activeInspection ?? null,
+      drafts: draftsBody.drafts ?? [],
       vehicleDefaults: {
         motorcycle: inspection.vehicleDefaults?.motorcycle ?? null,
         car: inspection.vehicleDefaults?.car ?? null,

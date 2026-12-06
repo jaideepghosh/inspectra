@@ -1,6 +1,6 @@
-import { ChevronRight, FileText, Trash2 } from "lucide-react";
+import { ChevronRight, FileText, Trash2, Play, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import type { SavedReport } from "@/lib/types";
+import type { InspectionData, SavedReport } from "@/lib/types";
 import { getInspectionStats } from "@/lib/inspection-store";
 
 interface WelcomeScreenProps {
@@ -10,6 +10,10 @@ interface WelcomeScreenProps {
   savedReports: SavedReport[];
   onOpenReport: (report: SavedReport) => void;
   onDeleteReport: (reportId: string) => void;
+  drafts?: InspectionData[];
+  onResumeDraft?: (draft: InspectionData) => void;
+  onDeleteDraft?: (draftId: string) => void;
+  isStarting?: boolean;
 }
 
 const WelcomeScreen = ({
@@ -19,6 +23,10 @@ const WelcomeScreen = ({
   savedReports,
   onOpenReport,
   onDeleteReport,
+  drafts = [],
+  onResumeDraft,
+  onDeleteDraft,
+  isStarting = false,
 }: WelcomeScreenProps) => {
   return (
     <div className="min-h-screen flex flex-col items-center justify-center px-6 py-12 animate-slide-up">
@@ -33,14 +41,20 @@ const WelcomeScreen = ({
       <div className="w-full max-w-xs space-y-3">
         <Button
           onClick={onStart}
+          disabled={isStarting}
+          aria-busy={isStarting}
           className="w-full h-14 text-base font-display font-semibold"
           size="lg"
         >
-          NEW INSPECTION
-          <ChevronRight className="w-5 h-5 ml-2" />
+          {isStarting ? "CREATING INSPECTION…" : "NEW INSPECTION"}
+          {isStarting ? (
+            <Loader2 className="w-5 h-5 ml-2 animate-spin" />
+          ) : (
+            <ChevronRight className="w-5 h-5 ml-2" />
+          )}
         </Button>
 
-        {hasExisting && (
+        {hasExisting && drafts.length === 0 && (
           <Button
             onClick={onResume}
             variant="outline"
@@ -51,6 +65,61 @@ const WelcomeScreen = ({
           </Button>
         )}
       </div>
+
+      {drafts.length > 0 && (
+        <section className="w-full max-w-lg mt-10">
+          <h2 className="text-xs font-display text-primary mb-3">DRAFTS</h2>
+          <div className="space-y-3">
+            {drafts.map((draft) => {
+              const completed = draft.checklist.filter((item) => item.status !== "pending").length;
+              const total = draft.checklist.length;
+              const vehicle = draft.vehicle;
+              return (
+                <div key={draft.id} className="rounded-lg border border-primary/30 bg-card p-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 mb-1">
+                        <span className="text-[10px] font-display px-2 py-0.5 rounded bg-primary/15 text-primary border border-primary/30 uppercase">
+                          {draft.vehicleType === "car" ? "Car" : "Motorcycle"}
+                        </span>
+                        <span className="text-[10px] font-display text-warning">DRAFT</span>
+                      </div>
+                      <p className="text-sm text-foreground truncate">
+                        {vehicle.brand || "Unknown brand"} {vehicle.model || "vehicle"}
+                      </p>
+                      <p className="text-xs text-muted-foreground font-mono truncate">
+                        VIN: {vehicle.vin || "Not entered"}
+                      </p>
+                      <p className="text-xs text-muted-foreground mt-1">
+                        {completed} of {total} checks · Updated {new Date(draft.updatedAt ?? draft.startedAt).toLocaleString()}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 gap-2">
+                      <Button
+                        size="sm"
+                        onClick={() => onResumeDraft?.(draft)}
+                        disabled={!onResumeDraft}
+                      >
+                        <Play className="w-3.5 h-3.5 mr-1" /> Continue
+                      </Button>
+                      {onDeleteDraft && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          aria-label={`Delete draft for ${vehicle.vin || vehicle.model || "vehicle"}`}
+                          onClick={() => onDeleteDraft(draft.id)}
+                        >
+                          <Trash2 className="w-4 h-4 text-destructive" />
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {savedReports.length > 0 && (
         <section className="w-full max-w-lg mt-10">
