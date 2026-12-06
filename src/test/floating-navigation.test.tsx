@@ -34,4 +34,21 @@ describe("FloatingNavigation", () => {
     expect(screen.getByRole("button", { name: "Share inspection" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "New inspection" })).not.toBeInTheDocument();
   });
+
+  it("disables New Inspection while a draft is being created", () => {
+    const onNewInspection = vi.fn();
+    render(
+      <FloatingNavigation
+        isInspectionActive={false}
+        onHome={vi.fn()}
+        onNewInspection={onNewInspection}
+        newInspectionLoading
+      />,
+    );
+
+    const button = screen.getByRole("button", { name: "New inspection" });
+    expect(button).toBeDisabled();
+    fireEvent.click(button);
+    expect(onNewInspection).not.toHaveBeenCalled();
+  });
 });

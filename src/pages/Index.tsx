@@ -52,14 +52,16 @@ const Index = () => {
     stopSharedInspection,
   } = useInspection();
   const [viewingStep, setViewingStep] = useState<5 | 6>(5);
+  const [startingInspection, setStartingInspection] = useState(false);
   const [sharedLoadState, setSharedLoadState] = useState<"idle" | "loading" | "ready" | "missing">("idle");
 
   useEffect(() => {
     if (!inspectionId || !isReady) return;
     let active = true;
-    setSharedLoadState("loading");
+    const localInspectionReady = data?.id === inspectionId && step > 0;
+    setSharedLoadState(localInspectionReady ? "ready" : "loading");
     void loadSharedInspection(inspectionId).then((ok) => {
-      if (active) setSharedLoadState(ok ? "ready" : "missing");
+      if (active) setSharedLoadState(ok || localInspectionReady ? "ready" : "missing");
     });
     return () => {
       active = false;
@@ -81,10 +83,14 @@ const Index = () => {
   };
 
   const startNewInspection = () => {
+    if (startingInspection) return;
+    setStartingInspection(true);
     closeSavedReport();
     void handleNewInspection().then((created) => {
       navigate(`/inspection/${created.id}`);
-    });
+    }).catch((error) => {
+      console.error("Unable to start inspection", error);
+    }).finally(() => setStartingInspection(false));
   };
 
   const renderWithNavigation = (content: ReactNode) => (
@@ -95,6 +101,7 @@ const Index = () => {
         inspectionId={data?.id}
         onHome={goHome}
         onNewInspection={startNewInspection}
+        newInspectionLoading={startingInspection}
       />
       {draftConflict && (
         <DraftConflictDialog
@@ -160,10 +167,9 @@ const Index = () => {
       <div className="max-w-lg mx-auto">
         <WelcomeScreen
           onStart={() =>
-            void handleNewInspection().then((created) =>
-              navigate(`/inspection/${created.id}`),
-            )
+            startNewInspection()
           }
+          isStarting={startingInspection}
           onResume={() => void handleResume().then((existing) => existing && navigate(`/inspection/${existing.id}`))}
           hasExisting={hasExisting}
           drafts={drafts}
@@ -195,7 +201,7 @@ const Index = () => {
           onSubmit={(vehicleType, brand, model) =>
             void submitBrandModel(vehicleType, brand, model)
           }
-          onBack={() => goTo(0)}
+          onBack={goHome}
         />
       </ActiveInspectionShell>,
     );
@@ -267,9 +273,7 @@ const Index = () => {
           data={data}
           onBack={() => goTo(5)}
           onNewInspection={() =>
-            void handleNewInspection().then((created) =>
-              navigate(`/inspection/${created.id}`),
-            )
+            startNewInspection()
           }
         />
       </ActiveInspectionShell>,

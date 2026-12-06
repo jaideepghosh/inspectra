@@ -1,4 +1,4 @@
-import { ChevronRight, FileText, Trash2, Play } from "lucide-react";
+import { ChevronRight, FileText, Trash2, Play, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { InspectionData, SavedReport } from "@/lib/types";
 import { getInspectionStats } from "@/lib/inspection-store";
@@ -13,6 +13,7 @@ interface WelcomeScreenProps {
   drafts?: InspectionData[];
   onResumeDraft?: (draft: InspectionData) => void;
   onDeleteDraft?: (draftId: string) => void;
+  isStarting?: boolean;
 }
 
 const WelcomeScreen = ({
@@ -25,6 +26,7 @@ const WelcomeScreen = ({
   drafts = [],
   onResumeDraft,
   onDeleteDraft,
+  isStarting = false,
 }: WelcomeScreenProps) => {
   return (
     <div className="min-h-screen flex flex-col items-center justify-center px-6 py-12 animate-slide-up">
@@ -39,11 +41,17 @@ const WelcomeScreen = ({
       <div className="w-full max-w-xs space-y-3">
         <Button
           onClick={onStart}
+          disabled={isStarting}
+          aria-busy={isStarting}
           className="w-full h-14 text-base font-display font-semibold"
           size="lg"
         >
-          NEW INSPECTION
-          <ChevronRight className="w-5 h-5 ml-2" />
+          {isStarting ? "CREATING INSPECTION…" : "NEW INSPECTION"}
+          {isStarting ? (
+            <Loader2 className="w-5 h-5 ml-2 animate-spin" />
+          ) : (
+            <ChevronRight className="w-5 h-5 ml-2" />
+          )}
         </Button>
 
         {hasExisting && drafts.length === 0 && (

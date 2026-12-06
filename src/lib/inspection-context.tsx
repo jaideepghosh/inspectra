@@ -491,7 +491,7 @@ export function InspectionProvider({ children }: { children: ReactNode }) {
     setDrafts((previous) => [fresh, ...previous.filter((draft) => draft.id !== fresh.id)]);
     setHasExisting(true);
     setStep(1);
-    await syncDraftToRemote(fresh);
+    void syncDraftToRemote(fresh).then(() => flushPendingDataSync());
     window.scrollTo(0, 0);
     return fresh;
   }, [stopSharedInspection]);

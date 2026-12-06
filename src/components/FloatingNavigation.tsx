@@ -7,6 +7,7 @@ interface FloatingNavigationProps {
   inspectionId?: string;
   onHome: () => void;
   onNewInspection: () => void;
+  newInspectionLoading?: boolean;
 }
 
 const FloatingNavigation = ({
@@ -14,6 +15,7 @@ const FloatingNavigation = ({
   inspectionId,
   onHome,
   onNewInspection,
+  newInspectionLoading = false,
 }: FloatingNavigationProps) => {
   const [settingsOpen, setSettingsOpen] = useState(false);
 
@@ -78,6 +80,8 @@ const FloatingNavigation = ({
             aria-label="New inspection"
             title="New inspection"
             onClick={onNewInspection}
+            disabled={newInspectionLoading}
+            aria-busy={newInspectionLoading}
             className="flex h-14 w-14 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg transition-transform hover:scale-105"
           >
             <Plus className="h-6 w-6" />
