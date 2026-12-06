@@ -119,6 +119,7 @@ Run the migrations in the following order:
 ```text
 supabase/migrations/001_initial_schema.sql
 supabase/migrations/002_collaborative_inspections.sql
+supabase/migrations/003_inspection_drafts.sql
 ```
 
 The API also performs an idempotent schema check during serverless cold starts.
@@ -189,6 +190,7 @@ Vercel automatically deploys the following files as API routes:
 | Source file | API endpoint |
 |---|---|
 | `api/inspections/index.ts` | `/api/inspections` |
+| `api/drafts/index.ts` | `/api/drafts` |
 | `api/reports/index.ts` | `/api/reports` |
 | `api/photos/index.ts` | `/api/photos` |
 | `api/photos/presign.ts` | `/api/photos/presign` |

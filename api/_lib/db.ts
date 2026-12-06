@@ -68,6 +68,7 @@ export async function ensureSchema(): Promise<void> {
           current_step INTEGER NOT NULL DEFAULT 0,
           current_section INTEGER NOT NULL DEFAULT 0,
           is_active BOOLEAN NOT NULL DEFAULT TRUE,
+          is_draft BOOLEAN NOT NULL DEFAULT TRUE,
           started_at TIMESTAMPTZ NOT NULL,
           completed_at TIMESTAMPTZ,
           updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -75,8 +76,14 @@ export async function ensureSchema(): Promise<void> {
           PRIMARY KEY (user_id, id)
         );
         ALTER TABLE inspections ADD COLUMN IF NOT EXISTS revision BIGINT NOT NULL DEFAULT 0;
+        ALTER TABLE inspections ADD COLUMN IF NOT EXISTS is_draft BOOLEAN;
+        UPDATE inspections SET is_draft = TRUE WHERE is_draft IS NULL;
+        ALTER TABLE inspections ALTER COLUMN is_draft SET DEFAULT TRUE;
+        ALTER TABLE inspections ALTER COLUMN is_draft SET NOT NULL;
         CREATE UNIQUE INDEX IF NOT EXISTS inspections_one_active_per_user
           ON inspections (user_id) WHERE is_active = TRUE;
+        CREATE INDEX IF NOT EXISTS inspections_user_drafts_idx
+          ON inspections (user_id, updated_at DESC) WHERE is_draft = TRUE;
         CREATE TABLE IF NOT EXISTS saved_reports (
           user_id TEXT NOT NULL,
           id TEXT NOT NULL,

@@ -37,7 +37,7 @@ IndexedDB is the primary local persistence layer.
 
 It stores:
 
-- Active inspection data.
+- Inspection drafts.
 - Saved inspection reports.
 - Vehicle-type defaults.
 - Local photo blobs.
@@ -87,6 +87,7 @@ Current API routes:
 | Source file | Endpoint | Responsibility |
 |---|---|---|
 | `api/inspections/index.ts` | `/api/inspections` | Inspection persistence |
+| `api/drafts/index.ts` | `/api/drafts` | Draft inspection persistence |
 | `api/reports/index.ts` | `/api/reports` | Report persistence |
 | `api/photos/index.ts` | `/api/photos` | Photo operations |
 | `api/photos/presign.ts` | `/api/photos/presign` | Presigned photo upload URLs |
@@ -97,11 +98,12 @@ The backend handles authentication, persistence, and authorized storage operatio
 
 ### Local Inspection Updates
 
-1. A user creates or edits an inspection.
-2. Changes are immediately persisted to IndexedDB.
-3. When authenticated and online, corresponding cloud mutations are processed.
-4. When offline, mutations remain queued locally.
+1. A user starts an inspection, which creates a draft and navigates to its inspection route.
+2. Draft changes are immediately persisted to IndexedDB.
+3. When authenticated and online, the draft is synchronized through `/api/drafts`.
+4. When offline, draft mutations remain queued locally.
 5. Queued operations are flushed after authentication or network recovery.
+6. If the user enters a VIN with an existing draft, the application offers to continue it or replace the matching draft.
 
 ### Photo Upload Flow
 
@@ -119,6 +121,7 @@ The backend handles authentication, persistence, and authorized storage operatio
 3. A PDF report is generated.
 4. The report is available for download and saving.
 5. Saved report data is persisted locally and synchronized with the backend when available.
+6. The associated inspection draft is removed after the report is saved.
 
 ### Collaborative Inspections
 
@@ -178,7 +181,8 @@ Database migrations are maintained under:
 ```text
 supabase/migrations/
 ├── 001_initial_schema.sql
-└── 002_collaborative_inspections.sql
+├── 002_collaborative_inspections.sql
+└── 003_inspection_drafts.sql
 ```
 
 The API also performs an idempotent schema check during serverless cold starts.

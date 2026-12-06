@@ -4,9 +4,9 @@
  */
 
 const DB_NAME = "inspectra-pdi";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
-export type StoreName = "kv" | "savedReports" | "photos";
+export type StoreName = "kv" | "savedReports" | "photos" | "drafts";
 
 let dbPromise: Promise<IDBDatabase> | null = null;
 
@@ -15,6 +15,7 @@ const memoryStores: Record<StoreName, Map<string, unknown>> = {
   kv: new Map(),
   savedReports: new Map(),
   photos: new Map(),
+  drafts: new Map(),
 };
 
 function hasIndexedDB(): boolean {
@@ -37,6 +38,9 @@ function openDB(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains("photos")) {
         db.createObjectStore("photos");
+      }
+      if (!db.objectStoreNames.contains("drafts")) {
+        db.createObjectStore("drafts", { keyPath: "id" });
       }
     };
 
@@ -133,10 +137,11 @@ export async function clearAllStoresForTesting(): Promise<void> {
     return;
   }
   const db = await openDB();
-  const tx = db.transaction(["kv", "savedReports", "photos"], "readwrite");
+  const tx = db.transaction(["kv", "savedReports", "photos", "drafts"], "readwrite");
   await Promise.all([
     runRequest(tx.objectStore("kv").clear()),
     runRequest(tx.objectStore("savedReports").clear()),
     runRequest(tx.objectStore("photos").clear()),
+    runRequest(tx.objectStore("drafts").clear()),
   ]);
 }

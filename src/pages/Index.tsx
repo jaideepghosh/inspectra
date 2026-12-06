@@ -9,6 +9,7 @@ import PhotoCapture from "@/components/PhotoCapture";
 import InspectionSummary from "@/components/InspectionSummary";
 import ReportGenerator from "@/components/ReportGenerator";
 import FloatingNavigation from "@/components/FloatingNavigation";
+import DraftConflictDialog from "@/components/DraftConflictDialog";
 
 const ActiveInspectionShell = ({ children }: { children: ReactNode }) => (
   <div className="max-w-lg mx-auto pb-24">{children}</div>
@@ -22,10 +23,15 @@ const Index = () => {
     data,
     step,
     hasExisting,
+    drafts,
+    draftConflict,
     goTo,
     handleNewInspection,
     handleResume,
-    handleFullReset,
+    resumeDraft,
+    removeDraft,
+    resolveDraftConflict,
+    cancelDraftConflict,
     submitBrandModel,
     submitVehicleDetails,
     updateVehicleDraft,
@@ -76,8 +82,8 @@ const Index = () => {
 
   const startNewInspection = () => {
     closeSavedReport();
-    void handleNewInspection().then(() => {
-      if (inspectionId) navigate("/");
+    void handleNewInspection().then((created) => {
+      navigate(`/inspection/${created.id}`);
     });
   };
 
@@ -90,6 +96,18 @@ const Index = () => {
         onHome={goHome}
         onNewInspection={startNewInspection}
       />
+      {draftConflict && (
+        <DraftConflictDialog
+          draft={draftConflict.existingDraft}
+          onContinue={() =>
+            void resolveDraftConflict("continue").then(
+              (draft) => draft && navigate(`/inspection/${draft.id}`),
+            )
+          }
+          onStartNew={() => void resolveDraftConflict("new")}
+          onCancel={cancelDraftConflict}
+        />
+      )}
     </>
   );
 
@@ -141,9 +159,22 @@ const Index = () => {
     return renderWithNavigation(
       <div className="max-w-lg mx-auto">
         <WelcomeScreen
-          onStart={() => void handleNewInspection()}
+          onStart={() =>
+            void handleNewInspection().then((created) =>
+              navigate(`/inspection/${created.id}`),
+            )
+          }
           onResume={() => void handleResume().then((existing) => existing && navigate(`/inspection/${existing.id}`))}
           hasExisting={hasExisting}
+          drafts={drafts}
+          onResumeDraft={(draft) =>
+            void resumeDraft(draft.id).then((loaded) =>
+              loaded && navigate(`/inspection/${loaded.id}`),
+            )
+          }
+          onDeleteDraft={(draftId) => {
+            if (window.confirm("Delete this inspection draft?")) void removeDraft(draftId);
+          }}
           savedReports={savedReports}
           onOpenReport={openSavedReport}
           onDeleteReport={(reportId) => void removeReport(reportId)}
@@ -235,7 +266,11 @@ const Index = () => {
         <ReportGenerator
           data={data}
           onBack={() => goTo(5)}
-          onNewInspection={() => void handleFullReset().then(() => navigate("/"))}
+          onNewInspection={() =>
+            void handleNewInspection().then((created) =>
+              navigate(`/inspection/${created.id}`),
+            )
+          }
         />
       </ActiveInspectionShell>,
     );

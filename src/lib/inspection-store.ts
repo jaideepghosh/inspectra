@@ -14,6 +14,7 @@ import { idbDelete, idbGet, idbGetAll, idbPut } from "./idb";
 import { deleteUnreferencedInspectionPhotos } from "./media-store";
 
 const CURRENT_INSPECTION_KEY = "current-inspection";
+const DRAFTS_STORE = "drafts" as const;
 
 function vehicleDefaultsKey(vehicleType: VehicleType): string {
   return `vehicle-defaults-${vehicleType}`;
@@ -62,7 +63,7 @@ export async function createNewInspection(
 ): Promise<InspectionData> {
   const savedVehicle = await loadVehicleDetails(vehicleType);
   const data: InspectionData = {
-    id: `insp-${Date.now()}`,
+    id: `insp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
     vehicleType,
     vehicle: savedVehicle ?? createEmptyVehicleDetails(vehicleType),
     checklist: getDefaultChecklist(vehicleType),
@@ -78,7 +79,107 @@ export async function createNewInspection(
 }
 
 export async function saveInspection(data: InspectionData): Promise<void> {
-  await idbPut("kv", data, CURRENT_INSPECTION_KEY);
+  await saveDraft(data);
+}
+
+export function normalizeVin(vin: string): string {
+  return vin.trim().toUpperCase().replace(/\s+/g, "");
+}
+
+async function migrateLegacyInspection(): Promise<void> {
+  const legacy = await idbGet<InspectionData>("kv", CURRENT_INSPECTION_KEY);
+  if (!legacy) return;
+  const existing = await idbGet<InspectionData>(DRAFTS_STORE, legacy.id);
+  if (!existing) await idbPut(DRAFTS_STORE, legacy);
+  await idbDelete("kv", CURRENT_INSPECTION_KEY);
+}
+
+export async function saveDraft(data: InspectionData): Promise<void> {
+  await idbPut(DRAFTS_STORE, data);
+}
+
+export async function loadDraft(draftId: string): Promise<InspectionData | null> {
+  await migrateLegacyInspection();
+  const draft = await idbGet<InspectionData>(DRAFTS_STORE, draftId);
+  return draft ? normalizeInspectionData(draft) : null;
+}
+
+export async function loadDrafts(): Promise<InspectionData[]> {
+  await migrateLegacyInspection();
+  const draftsById = new Map(
+    (await idbGetAll<InspectionData>(DRAFTS_STORE)).map((draft) => [draft.id, normalizeInspectionData(draft)]),
+  );
+  const drafts = Array.from(draftsById.values());
+  return drafts.sort((a, b) =>
+    (b.updatedAt ?? b.startedAt).localeCompare(a.updatedAt ?? a.startedAt),
+  );
+}
+
+export async function mergeRemoteDrafts(
+  remoteDrafts: InspectionData[],
+): Promise<InspectionData[]> {
+  const localDrafts = await loadDrafts();
+  const pendingUpserts =
+    (await idbGet<Record<string, InspectionData>>("kv", "pending-draft-upserts")) ?? {};
+  const pendingDeletes = (await idbGet<string[]>("kv", "pending-draft-deletes")) ?? [];
+  const merged = new Map(
+    remoteDrafts.map((draft) => [draft.id, normalizeInspectionData(draft)]),
+  );
+
+  for (const local of localDrafts) {
+    const remote = merged.get(local.id);
+    if (
+      !pendingDeletes.includes(local.id) &&
+      (!remote ||
+        (local.updatedAt ?? local.startedAt) > (remote.updatedAt ?? remote.startedAt) ||
+        pendingUpserts[local.id])
+    ) {
+      merged.set(local.id, local);
+    }
+  }
+
+  const mergedDrafts = Array.from(merged.values());
+  const mergedIds = new Set(mergedDrafts.map((draft) => draft.id));
+  for (const local of localDrafts) {
+    if (!mergedIds.has(local.id)) await idbDelete(DRAFTS_STORE, local.id);
+  }
+  for (const draft of mergedDrafts) await saveDraft(draft);
+  return mergedDrafts.sort((a, b) =>
+    (b.updatedAt ?? b.startedAt).localeCompare(a.updatedAt ?? a.startedAt),
+  );
+}
+
+export async function findDraftsByVin(
+  vin: string,
+  excludeDraftId?: string,
+): Promise<InspectionData[]> {
+  const normalized = normalizeVin(vin);
+  if (!normalized) return [];
+  return (await loadDrafts()).filter(
+    (draft) => draft.id !== excludeDraftId && normalizeVin(draft.vehicle.vin) === normalized,
+  );
+}
+
+async function collectRetainedPhotoKeys(excludeDraftId?: string): Promise<Set<string>> {
+  const retained = new Set<string>();
+  const drafts = await loadDrafts();
+  drafts
+    .filter((draft) => draft.id !== excludeDraftId)
+    .forEach((draft) => collectPhotoKeys(draft).forEach((key) => retained.add(key)));
+  const reports = await loadSavedReports();
+  reports.forEach((report) => collectPhotoKeys(report.inspection).forEach((key) => retained.add(key)));
+  return retained;
+}
+
+export async function deleteDraft(draftId: string): Promise<void> {
+  const draft = await loadDraft(draftId);
+  await idbDelete(DRAFTS_STORE, draftId);
+  if (draft) {
+    await deleteUnreferencedInspectionPhotos(
+      draft.id,
+      await collectRetainedPhotoKeys(draft.id),
+    );
+  }
 }
 
 function isItemStatus(value: unknown): value is ChecklistItem["status"] {
@@ -142,25 +243,12 @@ export function stampInspection(data: InspectionData): InspectionData {
 }
 
 export async function loadInspection(): Promise<InspectionData | null> {
-  const stored = await idbGet<InspectionData>("kv", CURRENT_INSPECTION_KEY);
-  if (!stored) return null;
-  const normalized = normalizeInspectionData(stored);
-  if (normalized !== stored) await saveInspection(normalized);
-  return normalized;
+  return (await loadDrafts())[0] ?? null;
 }
 
 export async function clearInspection(): Promise<void> {
   const current = await loadInspection();
-  await idbDelete("kv", CURRENT_INSPECTION_KEY);
-
-  if (current) {
-    const reports = await loadSavedReports();
-    const retained = new Set<string>();
-    for (const report of reports) {
-      collectPhotoKeys(report.inspection).forEach((k) => retained.add(k));
-    }
-    await deleteUnreferencedInspectionPhotos(current.id, retained);
-  }
+  if (current) await deleteDraft(current.id);
 }
 
 export function applyVehicleDetails(
@@ -301,16 +389,9 @@ export async function deleteSavedReport(reportId: string): Promise<void> {
   await idbDelete("savedReports", reportId);
 
   if (target) {
-    const active = await loadInspection();
-    const retained = new Set<string>();
-    if (active) {
-      collectPhotoKeys(active).forEach((k) => retained.add(k));
-    }
-    for (const report of reports) {
-      if (report.id !== reportId) {
-        collectPhotoKeys(report.inspection).forEach((k) => retained.add(k));
-      }
-    }
-    await deleteUnreferencedInspectionPhotos(target.inspection.id, retained);
+    await deleteUnreferencedInspectionPhotos(
+      target.inspection.id,
+      await collectRetainedPhotoKeys(),
+    );
   }
 }

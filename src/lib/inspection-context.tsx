@@ -14,6 +14,8 @@ import {
   ChecklistItem,
   InspectionChange,
   SavedReport,
+  DraftConflict,
+  DraftConflictChoice,
 } from "./types";
 import {
   getDefaultChecklist,
@@ -22,11 +24,14 @@ import {
 import {
   createEmptyVehicleDetails,
   createNewInspection,
-  loadInspection,
+  deleteDraft,
+  findDraftsByVin,
+  loadDraft,
+  loadDrafts,
+  mergeRemoteDrafts,
   loadVehicleDetails,
   saveVehicleDetails,
   saveInspection,
-  clearInspection,
   applyVehicleDetails,
   applyChecklistItemUpdate,
   applyMandatoryPhotoUpdate,
@@ -37,15 +42,14 @@ import {
   deleteSavedReport,
   stampInspection,
   normalizeInspectionData,
-  mergeRemoteInspectionState,
   replaceSavedReportsCache,
 } from "./inspection-store";
 import {
-  deleteActiveInspectionRemote,
   deleteSavedReportRemote,
   flushPendingDataSync,
   pullRemoteState,
-  syncActiveInspectionToRemote,
+  syncDraftToRemote,
+  deleteDraftRemote,
   syncSavedReportToRemote,
   syncVehicleDefaultsToRemote,
   joinCollaborativeInspection,
@@ -71,6 +75,8 @@ interface InspectionContextValue {
   data: InspectionData | null;
   step: number;
   hasExisting: boolean;
+  drafts: InspectionData[];
+  draftConflict: DraftConflict | null;
   vehicleDefaults: Record<VehicleType, VehicleDetails | null>;
 
   // Navigation
@@ -79,6 +85,10 @@ interface InspectionContextValue {
   // Inspection lifecycle
   handleNewInspection: () => Promise<InspectionData>;
   handleResume: () => Promise<InspectionData | null>;
+  resumeDraft: (draftId: string) => Promise<InspectionData | null>;
+  removeDraft: (draftId: string) => Promise<void>;
+  resolveDraftConflict: (choice: "continue" | "new") => Promise<InspectionData | null>;
+  cancelDraftConflict: () => void;
   handleFullReset: () => Promise<void>;
 
   // Data mutations
@@ -87,7 +97,7 @@ interface InspectionContextValue {
     brand: string,
     model: string,
   ) => Promise<void>;
-  submitVehicleDetails: (vehicle: VehicleDetails) => void;
+  submitVehicleDetails: (vehicle: VehicleDetails) => Promise<void>;
   updateVehicleDraft: (vehicle: VehicleDetails) => void;
   updateChecklistItem: (
     itemId: string,
@@ -123,6 +133,8 @@ export function InspectionProvider({ children }: { children: ReactNode }) {
   const [data, setData] = useState<InspectionData | null>(null);
   const [step, setStep] = useState(0);
   const [hasExisting, setHasExisting] = useState(false);
+  const [drafts, setDrafts] = useState<InspectionData[]>([]);
+  const [draftConflict, setDraftConflict] = useState<DraftConflict | null>(null);
   const [savedReports, setSavedReports] = useState<SavedReport[]>([]);
   const [viewingReport, setViewingReport] = useState<SavedReport | null>(null);
   const [vehicleDefaults, setVehicleDefaults] = useState<
@@ -176,7 +188,7 @@ export function InspectionProvider({ children }: { children: ReactNode }) {
   const scheduleInspectionSync = useCallback((inspection: InspectionData) => {
     if (inspectionSyncTimer.current) clearTimeout(inspectionSyncTimer.current);
     inspectionSyncTimer.current = setTimeout(() => {
-      void syncActiveInspectionToRemote(inspection);
+      void syncDraftToRemote(inspection);
     }, 800);
   }, []);
 
@@ -189,6 +201,12 @@ export function InspectionProvider({ children }: { children: ReactNode }) {
       }
       dataRef.current = stamped;
       setData(stamped);
+      setDrafts((previous) => {
+        const next = previous.filter((draft) => draft.id !== stamped.id);
+        return [stamped, ...next].sort((a, b) =>
+          (b.updatedAt ?? b.startedAt).localeCompare(a.updatedAt ?? a.startedAt),
+        );
+      });
       void saveInspection(stamped);
       if (collaborativeIdRef.current && previous) {
         const checklistShapeChanged =
@@ -242,14 +260,15 @@ export function InspectionProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const [existing, reports, motoDefaults, carDefaults] = await Promise.all([
-        loadInspection(),
+      const [localDrafts, reports, motoDefaults, carDefaults] = await Promise.all([
+        loadDrafts(),
         loadSavedReports(),
         loadVehicleDetails("motorcycle"),
         loadVehicleDetails("car"),
       ]);
       if (cancelled) return;
-      if (existing) setHasExisting(true);
+      setDrafts(localDrafts);
+      setHasExisting(localDrafts.length > 0);
       setSavedReports(reports);
       setVehicleDefaults({ motorcycle: motoDefaults, car: carDefaults });
       setIsReady(true);
@@ -264,9 +283,10 @@ export function InspectionProvider({ children }: { children: ReactNode }) {
     const remote = await pullRemoteState();
     if (!remote) return;
 
-    const mergedInspection = await mergeRemoteInspectionState(
-      remote.activeInspection,
-    );
+    const remoteDrafts = remote.activeInspection
+      ? [...remote.drafts, remote.activeInspection]
+      : remote.drafts;
+    const mergedDrafts = await mergeRemoteDrafts(remoteDrafts);
     await replaceSavedReportsCache(remote.reports);
     const localDefaults = {
       motorcycle: await loadVehicleDetails("motorcycle"),
@@ -283,9 +303,16 @@ export function InspectionProvider({ children }: { children: ReactNode }) {
     );
 
     if (!collaborativeIdRef.current) {
-      dataRef.current = mergedInspection;
-      setData(mergedInspection);
-      setHasExisting(Boolean(mergedInspection));
+      setDrafts(mergedDrafts);
+      setHasExisting(mergedDrafts.length > 0);
+      const currentId = dataRef.current?.id;
+      const currentDraft = currentId
+        ? mergedDrafts.find((draft) => draft.id === currentId)
+        : undefined;
+      if (currentDraft) {
+        dataRef.current = currentDraft;
+        setData(currentDraft);
+      }
     }
     setSavedReports(await loadSavedReports());
     setVehicleDefaults(mergedDefaults);
@@ -310,6 +337,7 @@ export function InspectionProvider({ children }: { children: ReactNode }) {
     collaborativeRevisionRef.current = revision;
     dataRef.current = merged;
     setData(merged);
+    setDrafts((previous) => [merged, ...previous.filter((draft) => draft.id !== merged.id)]);
     setHasExisting(true);
     void saveInspection(merged);
 
@@ -337,6 +365,7 @@ export function InspectionProvider({ children }: { children: ReactNode }) {
         };
         dataRef.current = repaired;
         setData(repaired);
+        setDrafts((previous) => [repaired, ...previous.filter((draft) => draft.id !== repaired.id)]);
         void saveInspection(repaired);
       });
     }
@@ -379,14 +408,25 @@ export function InspectionProvider({ children }: { children: ReactNode }) {
   const loadSharedInspection = useCallback(async (inspectionId: string): Promise<boolean> => {
     stopSharedInspection();
     collaborativeIdRef.current = inspectionId;
+    const localDraft = await loadDraft(inspectionId);
     const joined = await joinCollaborativeInspection(inspectionId);
     if (!joined) {
+      if (localDraft) {
+        applyCollaborativeSnapshot(localDraft, localDraft.revision ?? 0);
+        setStep(Math.max(1, Math.min(localDraft.currentStep || 1, 5)));
+        return true;
+      }
       stopSharedInspection();
       return false;
     }
     await flushPendingCollaborativePatches();
     const state = await pullCollaborativeInspection(inspectionId);
     if (!state?.inspection) {
+      if (localDraft) {
+        applyCollaborativeSnapshot(localDraft, localDraft.revision ?? 0);
+        setStep(Math.max(1, Math.min(localDraft.currentStep || 1, 5)));
+        return true;
+      }
       stopSharedInspection();
       return false;
     }
@@ -402,7 +442,7 @@ export function InspectionProvider({ children }: { children: ReactNode }) {
     };
     const onOnline = () => {
       if (!collaborativeIdRef.current) void refreshFromRemote();
-      else void flushPendingCollaborativePatches();
+      else void flushPendingDataSync();
     };
     window.addEventListener("inspectra:auth-ready", onRemoteReady);
     window.addEventListener("online", onOnline);
@@ -431,34 +471,33 @@ export function InspectionProvider({ children }: { children: ReactNode }) {
     (s: number) => {
       setStep(s);
       const current = dataRef.current;
-      if (current) {
+      if (current && drafts.some((draft) => draft.id === current.id)) {
         const next = commitInspection({ ...current, currentStep: s });
         if (!collaborativeIdRef.current) {
-          void syncActiveInspectionToRemote(next).then(() => flushPendingDataSync());
+          void syncDraftToRemote(next).then(() => flushPendingDataSync());
         }
       }
       window.scrollTo(0, 0);
     },
-    [commitInspection],
+    [commitInspection, drafts],
   );
 
   // ── Lifecycle ───────────────────────────────
   const handleNewInspection = useCallback(async (): Promise<InspectionData> => {
     stopSharedInspection();
-    await clearInspection();
-    await deleteActiveInspectionRemote();
     const fresh = await createNewInspection("motorcycle");
     dataRef.current = fresh;
     setData(fresh);
+    setDrafts((previous) => [fresh, ...previous.filter((draft) => draft.id !== fresh.id)]);
     setHasExisting(true);
     setStep(1);
-    await syncActiveInspectionToRemote(fresh);
+    await syncDraftToRemote(fresh);
     window.scrollTo(0, 0);
     return fresh;
   }, [stopSharedInspection]);
 
   const handleResume = useCallback(async (): Promise<InspectionData | null> => {
-    const existing = await loadInspection();
+    const existing = (await loadDrafts())[0] ?? null;
     if (existing) {
       dataRef.current = existing;
       setData(existing);
@@ -467,18 +506,51 @@ export function InspectionProvider({ children }: { children: ReactNode }) {
     return existing;
   }, []);
 
-  const handleFullReset = useCallback(async () => {
-    await clearInspection();
-    if (collaborativeIdRef.current) {
-      await deleteCollaborativeInspection(collaborativeIdRef.current);
-      stopSharedInspection();
-    } else {
-      await deleteActiveInspectionRemote();
+  const resumeDraft = useCallback(async (draftId: string): Promise<InspectionData | null> => {
+    const existing = await loadDraft(draftId);
+    if (!existing) return null;
+    dataRef.current = existing;
+    setData(existing);
+    setDrafts((previous) => [existing, ...previous.filter((draft) => draft.id !== existing.id)]);
+    setHasExisting(true);
+    setStep(existing.currentStep || 1);
+    return existing;
+  }, []);
+
+  const removeDraft = useCallback(async (draftId: string) => {
+    await deleteDraft(draftId);
+    setDrafts((previous) => {
+      const next = previous.filter((draft) => draft.id !== draftId);
+      setHasExisting(next.length > 0);
+      return next;
+    });
+    await deleteDraftRemote(draftId);
+    if (dataRef.current?.id === draftId) {
+      dataRef.current = null;
+      setData(null);
+      setStep(0);
     }
+  }, []);
+
+  const handleFullReset = useCallback(async () => {
+    const current = dataRef.current;
+    if (current) {
+      await deleteDraft(current.id);
+      if (collaborativeIdRef.current) {
+        await deleteCollaborativeInspection(collaborativeIdRef.current);
+        stopSharedInspection();
+      } else {
+        await deleteDraftRemote(current.id);
+      }
+    }
+    setDrafts((previous) => {
+      const next = previous.filter((draft) => draft.id !== current?.id);
+      setHasExisting(next.length > 0);
+      return next;
+    });
     dataRef.current = null;
     setData(null);
     setStep(0);
-    setHasExisting(false);
     await flushPendingDataSync();
   }, [stopSharedInspection]);
 
@@ -531,7 +603,7 @@ export function InspectionProvider({ children }: { children: ReactNode }) {
       setVehicleDefaults((prev) => ({ ...prev, [vehicleType]: next.vehicle }));
       const committed = commitInspection({ ...next, currentStep: 2 });
       if (!collaborativeIdRef.current) {
-        void syncActiveInspectionToRemote(committed).then(() => flushPendingDataSync());
+        void syncDraftToRemote(committed).then(() => flushPendingDataSync());
       }
       setStep(2);
       window.scrollTo(0, 0);
@@ -556,7 +628,7 @@ export function InspectionProvider({ children }: { children: ReactNode }) {
   );
 
   const submitVehicleDetails = useCallback(
-    (vehicle: VehicleDetails) => {
+    async (vehicle: VehicleDetails) => {
       void saveVehicleDetails(vehicle);
       void syncVehicleDefaultsToRemote(vehicle);
       setVehicleDefaults((prev) => ({
@@ -564,20 +636,69 @@ export function InspectionProvider({ children }: { children: ReactNode }) {
         [vehicle.vehicleType]: vehicle,
       }));
       const current = dataRef.current;
-      if (current) {
-        const committed = commitInspection({
-          ...applyVehicleDetails(current, vehicle),
-          currentStep: 3,
-        });
-        if (!collaborativeIdRef.current) {
-          void syncActiveInspectionToRemote(committed).then(() => flushPendingDataSync());
-        }
+      if (!current) return;
+
+      const updated = applyVehicleDetails(current, vehicle);
+      const draftState = commitInspection({ ...updated, currentStep: 2 });
+      if (!collaborativeIdRef.current) {
+        void syncDraftToRemote(draftState).then(() => flushPendingDataSync());
+      }
+
+      const matches = await findDraftsByVin(vehicle.vin, current.id);
+      if (matches.length > 0) {
+        setDraftConflict({ currentDraftId: current.id, existingDraft: matches[0] });
+        setStep(2);
+        return;
+      }
+
+      const committed = commitInspection({ ...updated, currentStep: 3 });
+      if (!collaborativeIdRef.current) {
+        void syncDraftToRemote(committed).then(() => flushPendingDataSync());
       }
       setStep(3);
       window.scrollTo(0, 0);
     },
     [commitInspection],
   );
+
+  const resolveDraftConflict = useCallback(
+    async (choice: DraftConflictChoice): Promise<InspectionData | null> => {
+      const conflict = draftConflict;
+      const current = dataRef.current;
+      if (!conflict || !current) return null;
+      setDraftConflict(null);
+
+      if (choice === "continue") {
+        await deleteDraft(current.id);
+        await deleteDraftRemote(current.id);
+        setDrafts((previous) => previous.filter((draft) => draft.id !== current.id));
+        return resumeDraft(conflict.existingDraft.id);
+      }
+
+      const matches = await findDraftsByVin(current.vehicle.vin, current.id);
+      for (const match of matches) {
+        await deleteDraft(match.id);
+        await deleteDraftRemote(match.id);
+      }
+      setDrafts((previous) =>
+        previous.filter(
+          (draft) => !matches.some((match) => match.id === draft.id),
+        ),
+      );
+      const committed = commitInspection({ ...current, currentStep: 3 });
+      if (!collaborativeIdRef.current) {
+        void syncDraftToRemote(committed).then(() => flushPendingDataSync());
+      }
+      setStep(3);
+      window.scrollTo(0, 0);
+      return committed;
+    },
+    [commitInspection, draftConflict, resumeDraft],
+  );
+
+  const cancelDraftConflict = useCallback(() => {
+    setDraftConflict(null);
+  }, []);
 
   const updateChecklistItem = useCallback(
     (
@@ -635,7 +756,7 @@ export function InspectionProvider({ children }: { children: ReactNode }) {
     if (current) {
       const committed = commitInspection({ ...current, currentStep: 4 });
       if (!collaborativeIdRef.current) {
-        void syncActiveInspectionToRemote(committed).then(() => flushPendingDataSync());
+        void syncDraftToRemote(committed).then(() => flushPendingDataSync());
       }
     }
     setStep(4);
@@ -677,7 +798,7 @@ export function InspectionProvider({ children }: { children: ReactNode }) {
         currentStep: 5,
       });
       if (!collaborativeIdRef.current) {
-        void syncActiveInspectionToRemote(committed).then(() => flushPendingDataSync());
+        void syncDraftToRemote(committed).then(() => flushPendingDataSync());
       }
     }
     setStep(5);
@@ -691,9 +812,21 @@ export function InspectionProvider({ children }: { children: ReactNode }) {
     const report = await saveReport(current);
     setSavedReports(await loadSavedReports());
     await syncSavedReportToRemote(report);
+    if (inspectionSyncTimer.current) {
+      clearTimeout(inspectionSyncTimer.current);
+      inspectionSyncTimer.current = null;
+    }
+    stopSharedInspection();
+    await deleteDraft(current.id);
+    await deleteDraftRemote(current.id);
+    setDrafts((previous) => {
+      const next = previous.filter((draft) => draft.id !== current.id);
+      setHasExisting(next.length > 0);
+      return next;
+    });
     await flushPendingDataSync();
     return report;
-  }, []);
+  }, [stopSharedInspection]);
 
   const removeReport = useCallback(async (reportId: string) => {
     await deleteSavedReport(reportId);
@@ -717,10 +850,16 @@ export function InspectionProvider({ children }: { children: ReactNode }) {
         data,
         step,
         hasExisting,
+        drafts,
+        draftConflict,
         vehicleDefaults,
         goTo,
         handleNewInspection,
         handleResume,
+        resumeDraft,
+        removeDraft,
+        resolveDraftConflict,
+        cancelDraftConflict,
         handleFullReset,
         submitBrandModel,
         submitVehicleDetails,
