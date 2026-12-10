@@ -50,6 +50,7 @@ const Index = () => {
     removeReport,
     loadSharedInspection,
     stopSharedInspection,
+    ensureInspectionReadyForSharing,
   } = useInspection();
   const [viewingStep, setViewingStep] = useState<5 | 6>(5);
   const [startingInspection, setStartingInspection] = useState(false);
@@ -101,6 +102,7 @@ const Index = () => {
         inspectionId={data?.id}
         onHome={goHome}
         onNewInspection={startNewInspection}
+        onEnsureInspectionReadyForSharing={ensureInspectionReadyForSharing}
         newInspectionLoading={startingInspection}
       />
       {draftConflict && (

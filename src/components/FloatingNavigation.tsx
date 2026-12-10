@@ -7,6 +7,7 @@ interface FloatingNavigationProps {
   inspectionId?: string;
   onHome: () => void;
   onNewInspection: () => void;
+  onEnsureInspectionReadyForSharing?: (inspectionId: string) => Promise<boolean>;
   newInspectionLoading?: boolean;
 }
 
@@ -15,6 +16,7 @@ const FloatingNavigation = ({
   inspectionId,
   onHome,
   onNewInspection,
+  onEnsureInspectionReadyForSharing,
   newInspectionLoading = false,
 }: FloatingNavigationProps) => {
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -73,7 +75,11 @@ const FloatingNavigation = ({
         </button>
 
         {isInspectionActive && inspectionId ? (
-          <ShareInspectionButton compact inspectionId={inspectionId} />
+          <ShareInspectionButton
+            compact
+            inspectionId={inspectionId}
+            onEnsureReady={onEnsureInspectionReadyForSharing}
+          />
         ) : (
           <button
             type="button"

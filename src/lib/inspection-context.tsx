@@ -119,6 +119,7 @@ interface InspectionContextValue {
   openSavedReport: (report: SavedReport) => void;
   closeSavedReport: () => void;
   refreshFromRemote: () => Promise<void>;
+  ensureInspectionReadyForSharing: (inspectionId: string) => Promise<boolean>;
   loadSharedInspection: (inspectionId: string) => Promise<boolean>;
   stopSharedInspection: () => void;
 }
@@ -495,6 +496,20 @@ export function InspectionProvider({ children }: { children: ReactNode }) {
     window.scrollTo(0, 0);
     return fresh;
   }, [stopSharedInspection]);
+
+  const ensureInspectionReadyForSharing = useCallback(async (inspectionId: string): Promise<boolean> => {
+    if (inspectionSyncTimer.current) {
+      clearTimeout(inspectionSyncTimer.current);
+      inspectionSyncTimer.current = null;
+    }
+    const inspection = dataRef.current?.id === inspectionId
+      ? dataRef.current
+      : await loadDraft(inspectionId);
+    if (!inspection) return false;
+    const synced = await syncDraftToRemote(inspection);
+    if (synced) await flushPendingDataSync();
+    return synced;
+  }, []);
 
   const handleResume = useCallback(async (): Promise<InspectionData | null> => {
     const existing = (await loadDrafts())[0] ?? null;
@@ -879,6 +894,7 @@ export function InspectionProvider({ children }: { children: ReactNode }) {
         openSavedReport,
         closeSavedReport,
         refreshFromRemote,
+        ensureInspectionReadyForSharing,
         loadSharedInspection,
         stopSharedInspection,
       }}
