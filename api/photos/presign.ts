@@ -1,15 +1,15 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { GetObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
-import { AuthError, verifyAuth0Request } from "../_lib/auth";
-import { ensureSchema, getDb } from "../_lib/db";
+import { AuthError, verifyAuth0Request } from "../_lib/auth.js";
+import { ensureSchema, getDb } from "../_lib/db.js";
 import {
   buildTigrisObjectKey,
   buildInspectionOwnerTigrisObjectKey,
   getTigrisConfig,
   TigrisConfigError,
   validatePhotoKey,
-} from "../_lib/tigris";
+} from "../_lib/tigris.js";
 
 const ALLOWED_CONTENT_TYPES = new Set([
   "image/jpeg",
