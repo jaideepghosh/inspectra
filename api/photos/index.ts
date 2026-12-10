@@ -3,15 +3,15 @@ import {
   DeleteObjectCommand,
   DeleteObjectsCommand,
 } from "@aws-sdk/client-s3";
-import { AuthError, verifyAuth0Request } from "../_lib/auth";
-import { ensureSchema, getDb } from "../_lib/db";
+import { AuthError, verifyAuth0Request } from "../_lib/auth.js";
+import { ensureSchema, getDb } from "../_lib/db.js";
 import {
   buildTigrisObjectKey,
   buildInspectionOwnerTigrisObjectKey,
   getTigrisConfig,
   TigrisConfigError,
   validatePhotoKey,
-} from "../_lib/tigris";
+} from "../_lib/tigris.js";
 
 const MAX_BATCH_DELETE = 100;
 

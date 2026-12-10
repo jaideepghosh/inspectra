@@ -1,6 +1,6 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
-import { verifyAuth0Request, AuthError } from "../_lib/auth";
-import { DatabaseConfigError, ensureSchema, getDb } from "../_lib/db";
+import { verifyAuth0Request, AuthError } from "../_lib/auth.js";
+import { DatabaseConfigError, ensureSchema, getDb } from "../_lib/db.js";
 
 type JsonRecord = Record<string, unknown>;
 type FieldPath =
